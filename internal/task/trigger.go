@@ -10,6 +10,7 @@ import (
 	"gofer/internal/pipeline"
 	"gofer/internal/reporter"
 
+	"github.com/court-vision/typestry/go/dataplatform"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 )
@@ -126,9 +127,9 @@ func (t *TriggerTask) run(ctx context.Context, body []byte) (string, error) {
 			s := result.Error.Error()
 			errMsg = &s
 		}
-		res := "success"
+		res := dataplatform.JobResultSuccess
 		if !result.Success {
-			res = "failure"
+			res = dataplatform.JobResultFailure
 		}
 		t.Reporter.Report(
 			t.ReportName(),

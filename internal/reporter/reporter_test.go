@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/court-vision/typestry/go/dataplatform"
 	"github.com/rs/zerolog"
 )
 
@@ -28,16 +29,16 @@ func newTestReporter(t *testing.T, handler http.HandlerFunc) *Reporter {
 	return r
 }
 
-func sampleReport() RunReport {
+func sampleRun() jobRun {
 	now := time.Now().UTC()
-	return RunReport{
+	return jobRun{report: dataplatform.JobReport{
 		JobName:     "live-stats",
 		TriggeredAt: now,
 		CompletedAt: now,
 		DurationMs:  12,
-		Result:      "failure",
+		Result:      dataplatform.JobResultFailure,
 		Attempts:    1,
-	}
+	}}
 }
 
 // TestSendRetryPolicy: exactly one retry, and only on 5xx.
@@ -62,7 +63,7 @@ func TestSendRetryPolicy(t *testing.T) {
 				}
 				w.WriteHeader(tc.statuses[i])
 			})
-			r.send(sampleReport())
+			r.send(sampleRun())
 			if got := calls.Load(); got != tc.wantCalls {
 				t.Errorf("sent %d requests, want %d", got, tc.wantCalls)
 			}
@@ -73,12 +74,12 @@ func TestSendRetryPolicy(t *testing.T) {
 // TestSendRetryResendsSamePayload: the retry carries the same report and auth.
 func TestSendRetryResendsSamePayload(t *testing.T) {
 	var calls atomic.Int32
-	seen := make(chan RunReport, 2)
+	seen := make(chan dataplatform.JobReport, 2)
 	r := newTestReporter(t, func(w http.ResponseWriter, req *http.Request) {
 		if got := req.Header.Get("Authorization"); got != "Bearer test-token" {
 			t.Errorf("Authorization = %q", got)
 		}
-		var rep RunReport
+		var rep dataplatform.JobReport
 		if err := json.NewDecoder(req.Body).Decode(&rep); err != nil {
 			t.Errorf("decode body: %v", err)
 		}
@@ -90,8 +91,9 @@ func TestSendRetryResendsSamePayload(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	})
 
-	want := sampleReport()
-	r.send(want)
+	run := sampleRun()
+	r.send(run)
+	want := run.report
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("sent %d requests, want 2", got)
 	}
@@ -100,6 +102,29 @@ func TestSendRetryResendsSamePayload(t *testing.T) {
 		if got.JobName != want.JobName || got.Result != want.Result || got.Attempts != want.Attempts {
 			t.Errorf("request %d carried %+v, want %+v", i+1, got, want)
 		}
+	}
+}
+
+// TestReportAsSent: the whole report as the data-platform reads it, and that what a
+// run doesn't have is left out rather than null.
+func TestReportAsSent(t *testing.T) {
+	sent := make(chan string, 1)
+	r := newTestReporter(t, func(w http.ResponseWriter, req *http.Request) {
+		body, _ := io.ReadAll(req.Body)
+		sent <- req.Method + " " + req.URL.Path + " " + string(body)
+		w.WriteHeader(http.StatusCreated)
+	})
+	start := time.Date(2026, 12, 25, 8, 0, 0, 123456789, time.UTC)
+	code, said := 502, "endpoint returned status 502"
+	const at = `POST /v1/internal/cron/job-runs {"job_name":"news","triggered_at":"2026-12-25T08:00:00.123456789Z","completed_at":"2026-12-25T08:00:01.123456789Z","duration_ms":1000,`
+
+	r.Report("news", start, start.Add(time.Second), 1000, dataplatform.JobResultFailure, &code, 3, &said, strings.Repeat("x", 400), true)
+	if got, want := <-sent, at+`"result":"failure","http_status":502,"attempts":3,"error_message":"endpoint returned status 502","response_snippet":"`+strings.Repeat("x", 300)+`"}`; got != want {
+		t.Errorf("sent %s\nwant %s", got, want)
+	}
+	r.Report("news", start, start.Add(time.Second), 1000, dataplatform.JobResultSuccess, nil, 1, nil, "", false)
+	if got, want := <-sent, at+`"result":"success","attempts":1}`; got != want {
+		t.Errorf("sent %s\nwant %s", got, want)
 	}
 }
 
@@ -120,7 +145,7 @@ func TestSendRetriesOnTransportError(t *testing.T) {
 		}, nil
 	})
 
-	r.send(sampleReport())
+	r.send(sampleRun())
 	if calls != 2 {
 		t.Errorf("sent %d requests, want 2 (one retry after the transport error)", calls)
 	}
@@ -142,9 +167,9 @@ func TestHeartbeat(t *testing.T) {
 	status := http.StatusCreated
 	r := newTestReporter(t, func(w http.ResponseWriter, req *http.Request) { w.WriteHeader(status) })
 	r.client = monitor.Client() // trusts the monitor's certificate; plain http to the data-platform still works
-	success := sampleReport()
-	success.Result = "success"
-	success.FromClock = true
+	success := sampleRun()
+	success.report.Result = dataplatform.JobResultSuccess
+	success.fromClock = true
 
 	r.send(success) // heartbeat off: nothing
 	if got := beats.Load(); got != 0 {
@@ -154,13 +179,13 @@ func TestHeartbeat(t *testing.T) {
 	if err := r.SetHeartbeat(monitor.URL + "/ping/secret"); err != nil {
 		t.Fatalf("SetHeartbeat(https) = %v", err)
 	}
-	r.send(sampleReport()) // a failure report
+	r.send(sampleRun()) // a failure report
 	if got := beats.Load(); got != 0 {
 		t.Fatalf("beats after a failure report = %d, want 0", got)
 	}
 
 	fromEvents := success
-	fromEvents.FromClock = false
+	fromEvents.fromClock = false
 	r.send(fromEvents) // an event run: the listener alone must not keep the monitor quiet
 	if got := beats.Load(); got != 0 {
 		t.Fatalf("beats after an event run = %d, want 0", got)
@@ -217,9 +242,9 @@ func TestHeartbeatRefusesARedirectToHTTP(t *testing.T) {
 	if err := r.SetHeartbeat(monitor.URL + "/ping/secret"); err != nil {
 		t.Fatal(err)
 	}
-	success := sampleReport()
-	success.Result = "success"
-	success.FromClock = true
+	success := sampleRun()
+	success.report.Result = dataplatform.JobResultSuccess
+	success.fromClock = true
 	r.send(success)
 
 	if got := plain.Load(); got != 0 {
@@ -240,9 +265,9 @@ func TestHeartbeatFailureIsQuiet(t *testing.T) {
 	if err := r.SetHeartbeat("https://127.0.0.1:1/ping/secret?token=secret"); err != nil {
 		t.Fatal(err)
 	}
-	success := sampleReport()
-	success.Result = "success"
-	success.FromClock = true
+	success := sampleRun()
+	success.report.Result = dataplatform.JobResultSuccess
+	success.fromClock = true
 	r.send(success) // returns; the failed ping is only logged
 
 	out := logs.String()
@@ -268,9 +293,9 @@ func TestHeartbeatNeverLogsAMalformedRedirect(t *testing.T) {
 	if err := r.SetHeartbeat(monitor.URL + "/ping/secret"); err != nil {
 		t.Fatal(err)
 	}
-	success := sampleReport()
-	success.Result = "success"
-	success.FromClock = true
+	success := sampleRun()
+	success.report.Result = dataplatform.JobResultSuccess
+	success.fromClock = true
 	r.send(success)
 
 	out := logs.String()

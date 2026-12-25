@@ -440,9 +440,9 @@ func TestABeat(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer restate.Close()
-	reports := make(chan reporter.RunReport, 10)
+	reports := make(chan dataplatform.JobReport, 10)
 	platform := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		var run reporter.RunReport
+		var run dataplatform.JobReport
 		_ = json.NewDecoder(r.Body).Decode(&run)
 		reports <- run
 	}))
@@ -466,7 +466,7 @@ func TestABeat(t *testing.T) {
 	}
 	select {
 	case run := <-reports: // the first one reported, so the beat that got in wasn't
-		if run.JobName != "player-profiles" || run.Result != "failure" || run.Attempts < 2 || run.ErrorMessage == nil {
+		if run.JobName != "player-profiles" || run.Result != dataplatform.JobResultFailure || run.Attempts < 2 || run.ErrorMessage == nil {
 			t.Fatalf("reported %+v", run)
 		}
 	case <-time.After(5 * time.Second):
@@ -490,11 +490,11 @@ func TestAnEnginePoke(t *testing.T) {
 	}))
 	defer restate.Close()
 	platform := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		var run reporter.RunReport
+		var run dataplatform.JobReport
 		_ = json.NewDecoder(r.Body).Decode(&run)
 		mu.Lock()
 		defer mu.Unlock()
-		reports = append(reports, run.JobName+" "+run.Result)
+		reports = append(reports, run.JobName+" "+string(run.Result))
 	}))
 	defer platform.Close()
 	poke := enginePoke{flows: ingress.New(restate.URL, "test-token"), name: "engine-rerun", log: zerolog.Nop(),

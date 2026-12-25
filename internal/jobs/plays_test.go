@@ -16,6 +16,7 @@ import (
 	"gofer/internal/pipeline"
 	"gofer/internal/reporter"
 
+	"github.com/court-vision/typestry/go/dataplatform"
 	"github.com/rs/zerolog"
 )
 
@@ -28,7 +29,7 @@ func liveAnswer(due string) string {
 type dataPlatform struct {
 	mu      sync.Mutex
 	asked   []string
-	reports []reporter.RunReport
+	reports []dataplatform.JobReport
 	hold    chan struct{} // the first call waits for it
 	answer  string
 }
@@ -46,7 +47,7 @@ func (d *dataPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		io.WriteString(w, d.answer)
 	case "/v1/internal/cron/job-runs":
-		var report reporter.RunReport
+		var report dataplatform.JobReport
 		_ = json.Unmarshal(body, &report)
 		d.mu.Lock()
 		d.reports = append(d.reports, report)
@@ -56,10 +57,10 @@ func (d *dataPlatform) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (d *dataPlatform) seen() (asked []string, reports []reporter.RunReport) {
+func (d *dataPlatform) seen() (asked []string, reports []dataplatform.JobReport) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return append([]string(nil), d.asked...), append([]reporter.RunReport(nil), d.reports...)
+	return append([]string(nil), d.asked...), append([]dataplatform.JobReport(nil), d.reports...)
 }
 
 func startPlays(t *testing.T, d *dataPlatform, changed func(string)) *PlaysReader {

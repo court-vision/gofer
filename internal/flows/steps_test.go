@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"gofer/internal/ingress"
-	"gofer/internal/reporter"
 
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
@@ -303,7 +302,7 @@ func reported(t *testing.T, platform *fakeBackend) map[string]string {
 	t.Helper()
 	jobs := map[string]string{}
 	for _, body := range platform.askedOf(jobRuns) {
-		var run reporter.RunReport
+		var run dataplatform.JobReport
 		if err := json.Unmarshal([]byte(body), &run); err != nil {
 			t.Fatal(err)
 		}

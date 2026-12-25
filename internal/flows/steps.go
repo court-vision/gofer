@@ -13,6 +13,7 @@ import (
 	"gofer/internal/reporter"
 
 	"github.com/court-vision/typestry/go/backend"
+	"github.com/court-vision/typestry/go/dataplatform"
 	restate "github.com/restatedev/sdk-go"
 )
 
@@ -144,7 +145,7 @@ func (c client) report(start time.Time, status int, raw []byte, err error) {
 	if c.reports == nil || c.job == "" {
 		return
 	}
-	result, end := "success", time.Now()
+	result, end := dataplatform.JobResultSuccess, time.Now()
 	var code *int
 	if status != 0 {
 		code = &status
@@ -152,7 +153,7 @@ func (c client) report(start time.Time, status int, raw []byte, err error) {
 	var said *string
 	if err != nil {
 		text := err.Error()
-		result, said = "failure", &text
+		result, said = dataplatform.JobResultFailure, &text
 	}
 	c.reports.Report(c.job, start, end, end.Sub(start).Milliseconds(), result, code, 1, said, string(raw), c.clocks)
 }

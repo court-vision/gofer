@@ -56,7 +56,7 @@ func (t sourceTick) Run(ctx context.Context) error {
 		}
 		took, said := time.Since(start), err.Error()
 		t.log.Error().Err(err).Int("tries", tries).Dur("duration", took).Msg("tick_failed")
-		t.rep.Report(t.name, start, start.Add(took), took.Milliseconds(), "failure", nil, tries, &said, "", true)
+		t.rep.Report(t.name, start, start.Add(took), took.Milliseconds(), dataplatform.JobResultFailure, nil, tries, &said, "", true)
 		return err
 	}
 }

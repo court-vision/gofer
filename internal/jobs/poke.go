@@ -48,7 +48,7 @@ func (p enginePoke) Run(ctx context.Context) error {
 	if err != nil {
 		p.log.Error().Err(err).Str("why", why).Int("events", len(events)).Dur("duration", took).Msg("poke_failed")
 		said := err.Error()
-		p.rep.Report(p.name, start, start.Add(took), took.Milliseconds(), "failure", nil, 1, &said, "", len(events) == 0)
+		p.rep.Report(p.name, start, start.Add(took), took.Milliseconds(), dataplatform.JobResultFailure, nil, 1, &said, "", len(events) == 0)
 		return err
 	}
 	p.log.Info().Str("why", why).Int("events", len(events)).Dur("duration", took).Msg("poke_sent")

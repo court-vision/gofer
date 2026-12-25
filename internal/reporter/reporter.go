@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/court-vision/typestry/go/dataplatform"
 	"github.com/rs/zerolog"
 )
 
@@ -29,22 +30,15 @@ const (
 	heartbeatTimeout = 5 * time.Second
 )
 
-// RunReport is the payload sent to data-platform after a cron job executes.
-type RunReport struct {
-	JobName         string    `json:"job_name"`
-	TriggeredAt     time.Time `json:"triggered_at"`
-	CompletedAt     time.Time `json:"completed_at"`
-	DurationMs      int64     `json:"duration_ms"`
-	Result          string    `json:"result"` // "success" | "failure"
-	HTTPStatus      *int      `json:"http_status,omitempty"`
-	Attempts        int       `json:"attempts"`
-	ErrorMessage    *string   `json:"error_message,omitempty"`
-	ResponseSnippet *string   `json:"response_snippet,omitempty"`
+// jobRun is a run to report: what the data-platform is sent of it, and what only this
+// service needs to know.
+type jobRun struct {
+	report dataplatform.JobReport
 
-	// FromClock: the run was a clock tick (or a run by hand), or the read of a source
+	// fromClock: the run was a clock tick (or a run by hand), or the read of a source
 	// that a clock's beat set off in the flows, not events. Only these ping the
 	// heartbeat. Not sent.
-	FromClock bool `json:"-"`
+	fromClock bool
 }
 
 // Reporter sends job execution reports to the data-platform after each trigger.
@@ -68,10 +62,10 @@ type Reporter struct {
 	lastBeat       time.Time
 }
 
-// New creates a Reporter that POSTs to baseURL/v1/internal/cron/job-runs.
+// New creates a Reporter that POSTs to the data-platform at baseURL.
 func New(baseURL, token string, log zerolog.Logger) *Reporter {
 	return &Reporter{
-		url:        baseURL + "/v1/internal/cron/job-runs",
+		url:        baseURL + dataplatform.IngestCronRunPath(),
 		token:      token,
 		client:     &http.Client{Timeout: reportTimeout},
 		retryDelay: reportRetryDelay,
@@ -153,10 +147,10 @@ func heartbeatError(err error) string {
 }
 
 // Report sends a job run report asynchronously. It never blocks the caller.
-// fromClock says the run was a clock's (RunReport.FromClock) rather than events:
+// fromClock says the run was a clock's (jobRun.fromClock) rather than events:
 // only those ping the heartbeat.
 func (r *Reporter) Report(jobName string, triggeredAt time.Time, completedAt time.Time,
-	durationMs int64, result string, httpStatus *int, attempts int,
+	durationMs int64, result dataplatform.JobResult, httpStatus *int, attempts int,
 	errMsg *string, responseBody string, fromClock bool,
 ) {
 	var snippet *string
@@ -168,20 +162,17 @@ func (r *Reporter) Report(jobName string, triggeredAt time.Time, completedAt tim
 		snippet = &s
 	}
 
-	report := RunReport{
+	go r.send(jobRun{fromClock: fromClock, report: dataplatform.JobReport{
 		JobName:         jobName,
 		TriggeredAt:     triggeredAt,
 		CompletedAt:     completedAt,
-		DurationMs:      durationMs,
+		DurationMs:      int(durationMs),
 		Result:          result,
 		HTTPStatus:      httpStatus,
 		Attempts:        attempts,
 		ErrorMessage:    errMsg,
 		ResponseSnippet: snippet,
-		FromClock:       fromClock,
-	}
-
-	go r.send(report)
+	}})
 }
 
 // send POSTs the report, retrying once after retryDelay on a transport error
@@ -189,7 +180,8 @@ func (r *Reporter) Report(jobName string, triggeredAt time.Time, completedAt tim
 // way again. Failure reports drive the data-platform's job-failure alert
 // streaks, so one dropped report is one missed alert; still warn-only, never
 // more than one retry, never blocking a job.
-func (r *Reporter) send(report RunReport) {
+func (r *Reporter) send(run jobRun) {
+	report := run.report
 	body, err := json.Marshal(report)
 	if err != nil {
 		r.log.Warn().Err(err).Msg("reporter_marshal_failed")
@@ -204,7 +196,7 @@ func (r *Reporter) send(report RunReport) {
 					Int("status", status).
 					Str("job", report.JobName).
 					Msg("reporter_non_success_status")
-			} else if report.Result == "success" && report.FromClock {
+			} else if report.Result == dataplatform.JobResultSuccess && run.fromClock {
 				r.beat()
 			}
 			return
