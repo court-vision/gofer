@@ -329,7 +329,7 @@ func TestOnlyTheRerunIsFollowed(t *testing.T) {
 		if followed.FollowTimeout <= 0 || followed.FollowTimeout >= def.Timeout {
 			t.Errorf("follow timeout = %v, want under the job's %v", followed.FollowTimeout, def.Timeout)
 		}
-		if !followed.When(`{"refreshed":{"outcome":"rerun","players":3}}`) || followed.RestUntil == nil {
+		if !followed.When(`{"new_prices":true}`) || followed.RestUntil == nil {
 			t.Error("not wired to the engine's answer or to when to rest")
 		}
 	}
