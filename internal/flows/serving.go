@@ -12,11 +12,13 @@ import (
 // Serving is which of the flows this service serves, by the settings it was started
 // with. The services that answer the steps don't know that: they give a time to
 // whatever follows from what they did, and one for an object that isn't served here is
-// left out: the clock still runs that work itself, or (a league's) it hasn't begun.
+// left out: the clock still runs that work itself, or (a league's, the metrics proxy's
+// jobs) it hasn't begun.
 type Serving struct {
 	GameNights bool // Night, Morning, Calendar and Engine
 	Sources    bool // Source, NewsReader, LateScratch, Team, and the calendar's pre-game
 	Leagues    bool // League
+	Metrics    bool // the calendar's two jobs of the metrics proxy
 }
 
 // takes says whether the object is served here, and whether this build has it at all.
@@ -27,13 +29,31 @@ func (s Serving) takes(object, key string) (served, known bool) {
 	case dataplatform.NightObject, MorningObject:
 		return s.GameNights, true
 	case backend.CalendarObject:
-		return s.GameNights && (key != preGameJob || s.Sources), true
+		switch key {
+		case preGameJob:
+			return s.GameNights && s.Sources, true
+		case warningsJob, cleanUpJob:
+			return s.GameNights && s.Metrics, true
+		}
+		return s.GameNights, true
 	case dataplatform.SourceObject, NewsReaderObject, backend.TeamObject:
 		return s.Sources, true
 	case backend.LeagueObject:
 		return s.Leagues, true
 	}
 	return false, false
+}
+
+// lists are the keys of Timers whose lists the timers here are set from.
+func (s Serving) lists() []string {
+	lists := []string{rowsKey}
+	if s.GameNights {
+		lists = append(lists, gameNightsKey)
+	}
+	if s.GameNights && s.Metrics {
+		lists = append(lists, metricsKey)
+	}
+	return lists
 }
 
 // time gives an object its time (timer.Time), if it is served here.

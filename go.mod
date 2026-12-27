@@ -3,7 +3,7 @@ module gofer
 go 1.25.0
 
 require (
-	github.com/court-vision/typestry/go v0.0.0-20261224084729-23c0d472d353
+	github.com/court-vision/typestry/go v0.0.0-20261227203326-72bc4db5d463
 	github.com/go-co-op/gocron/v2 v2.19.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.7.2

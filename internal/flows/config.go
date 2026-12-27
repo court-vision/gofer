@@ -29,6 +29,10 @@ type Config struct {
 	DataPlatformURL string
 	FeaturesURL     string
 	FeaturesToken   string
+	// METRICS_URL and METRICS_TOKEN: the metrics proxy (the repo moxie), whose jobs of the
+	// calendar are run here with the game nights. Without them those aren't run at all.
+	MetricsURL   string
+	MetricsToken string
 	// SOURCES_IN_FLOWS: true once the outside sources and what follows from them are the
 	// flows' (Source, NewsReader, LateScratch, Team, the calendar's pre-game), which needs
 	// the game nights. The clock's variable of that name goes with it, after this one.
@@ -58,6 +62,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		DataPlatformURL: getenv("DATA_PLATFORM_URL"),
 		FeaturesURL:     getenv("FEATURES_SERVER_ENDPOINT"),
 		FeaturesToken:   getenv("FEATURES_TOKEN"),
+		MetricsURL:      getenv("METRICS_URL"),
+		MetricsToken:    getenv("METRICS_TOKEN"),
 		HeartbeatURL:    getenv("HEARTBEAT_URL"),
 	}
 	keys := strings.TrimSpace(getenv("RESTATE_IDENTITY_KEYS"))
@@ -97,13 +103,16 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			return cfg, fmt.Errorf("%s needs the game nights: DATA_PLATFORM_URL and FEATURES_SERVER_ENDPOINT", name)
 		}
 	}
+	if (cfg.MetricsURL == "") != (cfg.MetricsToken == "") {
+		return cfg, fmt.Errorf("METRICS_URL and METRICS_TOKEN go together, and one of them is not set")
+	}
 	if len(cfg.IdentityKeys) == 0 && !cfg.Unsigned {
 		return cfg, fmt.Errorf("RESTATE_IDENTITY_KEYS is required (Restate's public key, publickeyv1_...; " +
 			"off serves unsigned requests, for a local run only)")
 	}
 	for name, raw := range map[string]string{"BACKEND_INTERNAL_URL": cfg.BackendURL, "RESTATE_ADMIN_URL": cfg.AdminURL,
 		"RESTATE_INGRESS_URL": cfg.IngressURL, "FLOWS_SELF_URL": cfg.SelfURL, "DATA_PLATFORM_URL": cfg.DataPlatformURL,
-		"FEATURES_SERVER_ENDPOINT": cfg.FeaturesURL} {
+		"FEATURES_SERVER_ENDPOINT": cfg.FeaturesURL, "METRICS_URL": cfg.MetricsURL} {
 		if raw == "" {
 			continue
 		}
