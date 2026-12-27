@@ -194,6 +194,9 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		t.Fatalf("an answer without a next time was taken: %+v", done)
 	}
 	_, _ = services.Metrics.ReadTimers(ctx)
+	if done, err := (Calendar{}).run(ctx, cleanUpJob, look); err != nil || done.DueAt != nil {
+		t.Fatalf("a fire that began before the settings went = %+v, %v", done, err)
+	}
 	_, _ = services.Backend.StoreAsk(ctx, "7", backend.ScheduleAsk{})
 	for _, source := range ingress.Sources {
 		if _, err := services.DataPlatform.LookAtSource(ctx, source, look); err != nil {

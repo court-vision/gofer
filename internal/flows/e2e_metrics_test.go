@@ -34,7 +34,8 @@ func metricsEndToEnd(t *testing.T, proxy, platform *fakeBackend) {
 	proxy.answers(morning, jobDone("nothing to send", 24*time.Hour))
 	proxy.answers(metrics.ReadTimersPath(), http.StatusServiceUnavailable, metricsTimers(
 		metrics.Timer{Job: metrics.JobMetricsCleanUp, DueAt: time.Now().UTC()},
-		metrics.Timer{Job: metrics.JobMetricsMorning, DueAt: *soon(time.Hour)}), metricsTimers())
+		metrics.Timer{Job: metrics.JobMetricsMorning, DueAt: *soon(time.Hour)},
+		metrics.Timer{Job: "not-its-own", DueAt: *soon(time.Hour)}), metricsTimers())
 	if !AskToRestore(t.Context(), ingress.New(ingressAt, testToken), []string{metricsKey}, zerolog.Nop()) {
 		t.Fatal("restore was refused")
 	}
@@ -46,6 +47,9 @@ func metricsEndToEnd(t *testing.T, proxy, platform *fakeBackend) {
 	waitUntil(t, "the list read twice, and let go", func() bool {
 		return len(proxy.askedOf(metrics.ReadTimersPath())) == 3 && len(stateOf(t, TimersObject, metricsKey)) == 0
 	})
+	if s := stateOf(t, backend.CalendarObject, "not-its-own"); len(s) != 0 {
+		t.Fatalf("the proxy timed a job that isn't one of its two: %v", s)
+	}
 	if sent := len(proxy.askedOf(morning)); sent != 0 {
 		t.Fatalf("the morning's email was asked for %d times before its hour", sent)
 	}

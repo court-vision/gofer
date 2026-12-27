@@ -129,6 +129,9 @@ func (c Calendar) run(ctx context.Context, job string, look dataplatform.Look) (
 		}
 		return dataplatform.LookAnswer{Did: fmt.Sprintf("%d old questions redacted", swept.Redacted), DueAt: &swept.DueAt}, nil
 	case warningsJob, cleanUpJob:
+		if c.Metrics == nil { // the settings went after this fire began: with no next time, the object forgets the job
+			return dataplatform.LookAnswer{Did: "not run here any more"}, nil
+		}
 		done, err := c.Metrics.RunJob(ctx, job)
 		if err != nil {
 			return dataplatform.LookAnswer{}, err

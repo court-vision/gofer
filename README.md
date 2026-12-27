@@ -521,6 +521,8 @@ A switch (`SOURCES_IN_FLOWS`, `LEAGUES_IN_FLOWS`) decides which of the times in 
 the deploy flipping one stops in the few milliseconds between its answer and its sends no longer matches its journal
 either. Restate then shows it failing with RT0016 again and again: kill it there. A list is asked for again as this
 service starts; for any other object, call `restore` as above.
+To go back to a build from before the metrics proxy's two jobs, first kill the waiting `fire` of `Calendar/metrics-morning` and
+of `Calendar/metrics-clean-up`: that build would ask the data platform for them, which refuses, again and again.
 
 The messages: what a command and a step take and answer, the outcomes, and the names and routes both
 services use are the backend's contract, and the data platform's for the game nights. Their own models are the

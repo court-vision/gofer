@@ -145,7 +145,12 @@ func (t Timers) metricsJobs(ctx restate.ObjectContext) (int, error) {
 		return 0, err
 	}
 	for _, due := range list.Timers {
-		t.Serving.time(ctx, backend.CalendarObject, string(due.Job), due.DueAt)
+		switch job := string(due.Job); job {
+		case warningsJob, cleanUpJob:
+			t.Serving.time(ctx, backend.CalendarObject, job, due.DueAt)
+		default: // the calendar would run it as somebody else's
+			ctx.Log().Error("the metrics proxy times a job that this build doesn't have of it", "job", job)
+		}
 	}
 	return len(list.Timers), nil
 }
