@@ -446,7 +446,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notif
 |---|---|---|
 | `ALERT_WEBHOOK_URL` | required | The Discord webhook of a private channel. Who has it can post there: it is never logged. |
 | `WATCH_SERVICES` | required | What to watch: `name=address`, one a line. A new service needs a line here and no merge. |
-| `PORT` | `8085` | Railway injects it. |
+| `PORT` | `8086` | Railway injects it. |
 
 Give a service that people reach from outside its public address (then Railway's edge is checked too), and any other its private one, as references: `moxie=http://${{moxie.RAILWAY_PRIVATE_DOMAIN}}:${{moxie.PORT}}/health`. For the clock and the flows ask `/working`: their `/health` answers for as long as the process runs. Leave out a service that sleeps when idle, since asking would keep it awake.
 

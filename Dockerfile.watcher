@@ -21,7 +21,7 @@ FROM scratch
 COPY --from=builder /app/watcher /watcher
 COPY --from=certs /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 
-# Railway injects PORT; 8085 otherwise.
-EXPOSE 8085
+# Railway injects PORT; 8086 otherwise.
+EXPOSE 8086
 
 CMD ["/watcher"]

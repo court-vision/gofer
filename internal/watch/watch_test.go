@@ -276,7 +276,7 @@ func TestLoadConfig(t *testing.T) {
 	}
 	cfg, err := load("https://discord.test/secret", "\n api=https://api.test/health\nclock=http://clock.internal:8080/working?x=1 \n")
 	want := []Service{{"api", "https://api.test/health"}, {"clock", "http://clock.internal:8080/working?x=1"}}
-	if err != nil || cfg.Port != "8085" || !slices.Equal(cfg.Services, want) {
+	if err != nil || cfg.Port != "8086" || !slices.Equal(cfg.Services, want) {
 		t.Fatalf("%+v, %v", cfg, err)
 	}
 	for _, bad := range [][2]string{

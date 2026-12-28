@@ -16,7 +16,7 @@ type Service struct {
 
 // Config is the watcher's settings (cmd/watcher).
 type Config struct {
-	// Port for GET /health: PORT (Railway injects it), else 8085.
+	// Port for GET /health: PORT (Railway injects it), else 8086.
 	Port string
 	// Webhook is the Discord webhook's address (ALERT_WEBHOOK_URL). Who has it can post
 	// there, so it is never logged.
@@ -38,7 +38,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		return def
 	}
 	c := Config{
-		Port:     get("PORT", "8085"),
+		Port:     get("PORT", "8086"),
 		Webhook:  get("ALERT_WEBHOOK_URL", ""),
 		LogLevel: get("LOG_LEVEL", "info"),
 		LogJSON:  get("LOG_JSON", "true") != "false",
