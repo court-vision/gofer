@@ -1,6 +1,7 @@
 package flows
 
 import (
+	"cmp"
 	"context"
 	"time"
 
@@ -72,27 +73,33 @@ func (l looker) run(ctx restate.ObjectContext) (answered bool, err error) {
 	if mine, err := l.timer.took(ctx); err != nil || !mine {
 		return false, err
 	}
-	var mark *string
+	answer, err := l.now(ctx, nil)
+	return answer != nil, err
+}
+
+// now looks with what the object keeps for it, whether its timer came due or somebody
+// has been waiting for it since askedAt, and times the next look. The object holds no
+// timer by then: the caller has let go of it.
+// The answer is nil when there was none: that look is timed again, with the mark as it was.
+func (l looker) now(ctx restate.ObjectContext, askedAt *time.Time) (_ *dataplatform.LookAnswer, err error) {
+	ask := dataplatform.Look{AskedAt: askedAt}
 	if l.marks {
-		if mark, err = restate.Get[*string](ctx, markKey); err != nil {
-			return false, err
+		if ask.Mark, err = restate.Get[*string](ctx, markKey); err != nil {
+			return nil, err
 		}
 	}
-	ask := dataplatform.Look{Mark: mark}
 	if l.opens {
 		if ask.OpenUntil, err = restate.Get[*time.Time](ctx, openKey); err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 	answer, unanswered := l.look(ctx, ask)
 	if err := l.timer.next(ctx, answer.DueAt, unanswered); err != nil || unanswered != nil {
-		return false, err // one that wasn't answered is timed again, with the mark as it was
+		return nil, err
 	}
-	if answer.Mark != nil {
-		mark = answer.Mark
-	}
-	if l.marks && mark != nil { // also when it stands: nothing left to time cleared the object
+	// The mark also when it stands: nothing left to time cleared the object
+	if mark := cmp.Or(answer.Mark, ask.Mark); l.marks && mark != nil {
 		restate.Set(ctx, markKey, *mark)
 	}
-	return true, nil
+	return &answer, nil
 }

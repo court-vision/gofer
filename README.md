@@ -503,7 +503,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `LateScratch` ([`late_scratch.go`](internal/flows/late_scratch.go)) | a night and a player (`2026-12-25-1641705`) | none: a source's look tells it of the change | the swap it calls for, on every team that wants one |
 | `Team` ([`team.go`](internal/flows/team.go)) | the id of a team Dime runs | `look` (its check-in ended) | records what came in about its players, and starts the check-in that is due |
 | `Account` ([`account.go`](internal/flows/account.go)) | a user's id | `save`: settings, stored in one step, after which what they decide looks again | none |
-| `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time | asks ESPN whether the league has changed, and keeps our copy of it |
+| `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time; `refresh`: a page is about to draw it, and waits | asks ESPN whether the league has changed, and keeps our copy of it |
 | `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's), `metrics` (the metrics proxy's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
 
 One handler runs at a time per key, so a cancel waits for a running attempt. The steps are the backend's
@@ -752,6 +752,8 @@ every due event left, and finds what the flows did already done. Before the game
  somebody opens a team's page ──► backend ── open, good for 3 min ──► League/{id} ── a look, with the mark ──► data platform
                                   (once a minute while they do)           │           POST /v1/internal/flows/leagues/{league}/look
                                                                           └─ again in 10 s, or in 15 min once nobody has it open
+
+ Home, when the copy is more than a few seconds old ──► backend ── refresh, and waits ──► League/{id} ── a look, now ──► data platform
 ```
 
 ESPN can't tell us when a league changes, so each league that somebody here has a team in is asked about on a beat of its
@@ -760,12 +762,15 @@ stores what has in our one copy of the league (`usr.league_copies`), and says wh
 decide; the object holds the timer, its own notes on the last check of the copy (the mark), and until when somebody has
 the league open.
 
+- **A page that draws from the copy** makes sure of it first (`refresh`). Its look takes the place of the one the league was
+  waiting for, asks ESPN only about what the page needs, and leaves the days after the next to another, which is due at
+  once. The page waits two seconds at most, then reads ESPN itself.
 - **A league that nobody has opened yet** gets its first time from the list that is read when this service starts and once
   each day has turned (`Timers/game-nights`).
 - **Not reported** as runs of a job: an open league is asked about six times a minute. The data platform logs each league
   it can't read.
-- **On and off**: `LEAGUES_IN_FLOWS=true` on `flows`, and nothing on any other service. Off, the times are left out, and the
-  backend's word is refused (it says it again a minute later).
+- **On and off**: `LEAGUES_IN_FLOWS=true` on `flows`, and nothing on any other service. Off, the times are left out, the
+  backend's word is refused (it says it again a minute later), and Home reads ESPN itself.
 
 ## Logging
 
