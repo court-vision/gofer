@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
+
 	"gofer/internal/logger"
 	"gofer/internal/notify"
 )
@@ -37,6 +39,7 @@ func main() {
 		fail("Configuration", err)
 	}
 	log := logger.Named("notifier", cfg.LogLevel, cfg.LogJSON)
+	metrics.Start(metrics.Settings{Service: "notifier", URL: cfg.MetricsURL, Token: cfg.MetricsToken, Log: logger.Slog(log)})
 	sender := notify.NewSender(store, notify.NewPusher(cfg.VAPID, cfg.Subject, nil),
 		notify.NewMailer(cfg.ResendKey, cfg.From, nil), cfg.Owners, log)
 	sender.KnowOwners(context.Background())
@@ -65,6 +68,7 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Error().Err(err).Msg("notifier shutdown")
 	}
+	metrics.Stop(3 * time.Second)
 	log.Info().Msg("shutdown complete")
 }
 

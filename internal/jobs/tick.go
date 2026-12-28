@@ -17,8 +17,8 @@ import (
 // source read, reads it again when that wasn't answered, passes on what changed, and
 // reports each read under this job's name.
 //
-// So a beat Restate took is a success that isn't reported here, and that doesn't ping the
-// heartbeat: the read's own report does, from the flows. One it doesn't take is sent
+// So a beat Restate took is a success that isn't reported here: the read's own report is,
+// from the flows. One it doesn't take is sent
 // again until the job's timeout, further apart each time, since the next beat of the
 // daily and the weekly source is a long way off. One that never got in is reported, as the
 // read that didn't happen.

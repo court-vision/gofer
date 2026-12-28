@@ -2,7 +2,7 @@
 
 [Court Vision](https://github.com/court-vision)'s orchestration repo: it decides when work runs and in what order, and carries signals between the other services, to browsers and to people. It runs errands and owns none of the work: no tables, no rules about teams. (Named `cron-runner` until December 2026.)
 
-Five Railway services build from here. Each runs one binary, and the binary, its folder, its Dockerfile and its Railway service share a name:
+Six Railway services build from here. Each runs one binary, and the binary, its folder, its Dockerfile and its Railway service share a name:
 
 | Service | Folder | Dockerfile | What it does |
 |---|---|---|---|
@@ -10,6 +10,7 @@ Five Railway services build from here. Each runs one binary, and the binary, its
 | `live-wire` | `cmd/live-wire` | `Dockerfile.live-wire` | Streams live stats and plays to open browsers. See **The live wire**. |
 | `flows` | `cmd/flows` | `Dockerfile.flows` | The durable flows Restate runs: a team's pickups, lanes and asks, the game nights, and the outside sources with what follows from them. See **Durable flows on Restate**. |
 | `notifier` | `cmd/notifier` | `Dockerfile.notifier` | Sends a push or an email to a user, for any service that asks. See **The notifier**. |
+| `watcher` | `cmd/watcher` | `Dockerfile.watcher` | Asks every service once a minute whether it is up, and tells Discord when one isn't. See **The watcher**. |
 | `restate` | `restate` | `Dockerfile.restate` | Restate's server: the pinned image, its settings and its key maker. |
 
 `clock` is a small, always-on Go service that triggers the scheduled data pipelines. It runs an in-process cron scheduler, and on each tick fires one authenticated `POST` at a `data-platform` pipeline endpoint, then reports the outcome back to the data-platform so the ops dashboard can show it.
@@ -48,6 +49,7 @@ gofer/
 │   ├── clock/main.go          # Loads config, builds client + reporter, registers jobs, starts scheduler + HTTP server
 │   ├── live-wire/main.go      # The live wire's server
 │   ├── notifier/main.go       # The notification service, and its contract (`notifier contract`)
+│   ├── watcher/main.go        # Asks every service whether it is up
 │   └── flows/main.go          # The flows service: serves the flows to Restate and registers them with it
 ├── restate/
 │   ├── entrypoint.sh          # Restate's startup: its request identity key, then the server
@@ -63,15 +65,18 @@ gofer/
 │   ├── pipeline/client.go     # HTTP client: TriggerEndpoint, PostEndpoint, FetchEndpoint, TriggerAll (+ retries)
 │   ├── retry/retry.go         # Exponential backoff with Retry-After support
 │   ├── reporter/reporter.go   # Async POST of each run's outcome to /v1/internal/cron/job-runs (one retry)
-│   ├── server/server.go       # GET /health (Railway healthcheck, version) and GET /status
+│   ├── server/server.go       # GET /health (Railway healthcheck, version), GET /status and GET /working
 │   ├── ingress/               # Sends signed messages to the flows' objects: the client, and what the clock says of the night
 │   ├── notify/                # The notification service: its contract, the sender, push, email, the database and its user (role.sql)
+│   ├── watch/                 # The watcher: its rounds, what it says, and Discord
+│   ├── working/               # GET /working, by which the clock and the flows tell the watcher that work gets done
 │   ├── wire/                  # The live wire: sheet diffs, topics, the stream hub and server, and the clock's forwarder
 │   ├── flows/                 # The durable flows Restate runs (pickups, stream lanes, asks, game nights, outside sources, leagues, settings), their steps' clients, registration
-│   └── logger/logger.go       # zerolog setup (JSON or console)
+│   └── logger/                # zerolog setup (JSON or console), and the same for libraries that write to slog
 ├── Dockerfile.clock           # One per service (Railway: RAILWAY_DOCKERFILE_PATH)
 ├── Dockerfile.live-wire
 ├── Dockerfile.notifier
+├── Dockerfile.watcher
 ├── Dockerfile.flows
 ├── Dockerfile.restate
 ├── .env.example               # The clock's local defaults; copy to .env
@@ -190,7 +195,6 @@ All defined in [`internal/config/config.go`](internal/config/config.go). Duratio
 |---|---|---|---|
 | `DATA_PLATFORM_URL` | yes | `https://data.courtvision.dev` | Origin of the **data-platform** (named `BACKEND_URL` until 2026-12). Every job POSTs to `$DATA_PLATFORM_URL/v1/internal/pipelines/*` and reports to `$DATA_PLATFORM_URL/v1/internal/cron/job-runs`. |
 | `PIPELINE_API_TOKEN` | yes | — | Bearer token sent on every request (`Authorization: Bearer <token>`). |
-| `HEARTBEAT_URL` | no | — | An outside uptime monitor's heartbeat URL (Better Stack, Healthchecks): a `GET` after a clock run's success report reaches the data-platform, at most once a minute. Must be `https://` (the URL is the monitor's credential; anything else is logged as an error and the heartbeat stays off), a redirect off https is refused, and logs name only its host. Unset: off. Once the sources are the flows', `flows` needs it too. See **Alerting**. |
 | `DATABASE_URL` | no | — | Postgres, for the events listener (`LISTEN cv_events`, `ops.events`). On Railway a reference to the Postgres service's private URL. Unset: no events, clocks only. |
 | `FEATURES_SERVER_ENDPOINT` | no | — | Origin of the **features** service (the pricing engine), for `engine-rerun`. The backend's variable of the same name. Unset: that job is not registered. |
 | `FEATURES_TOKEN` | no | — | Bearer token for the features service; the backend's variable of the same name. |
@@ -216,17 +220,21 @@ Job-specific settings (endpoints, schedules, timeouts) are deliberately **not** 
 
 ## HTTP endpoints
 
-The process listens on `HTTP_PORT`, falling back to `PORT` and then `8082`. Both routes are unauthenticated and read-only.
+The process listens on `HTTP_PORT`, falling back to `PORT` and then `8082`. Its three routes are unauthenticated and read-only.
 
 ### `GET /health`
 
-Railway health check and the target for an uptime monitor. Always `200` while the process is running — the scheduler has no external dependency to gate on (the data-platform's own `/health` covers the database).
+Railway health check. Always `200` while the process is running — the scheduler has no external dependency to gate on (the data-platform's own `/health` covers the database).
 
 ```json
 {"status":"ok","uptime":"3h12m5s","jobs":6,"version":"270eb2e"}
 ```
 
 `version` is the first seven characters of `RAILWAY_GIT_COMMIT_SHA`, or `dev` outside Railway — the quickest way to confirm which commit a deployment is running.
+
+### `GET /working`
+
+What the watcher asks (see **Alerting**): `200 ok` while clock runs end well, `503 nothing got done for 11 minutes` once none has for ten.
 
 ### `GET /status`
 
@@ -298,7 +306,7 @@ The clock does not alert on its own and carries no Sentry SDK. Three layers cove
 
 - **Job failures** are alerted by the data-platform, not here. Every run's `RunReport` lands in `nba.cron_job_runs`, and the data-platform measures it (`job.run`, in its `services/ops_checks.py`): the metrics proxy alerts on a *streak* of consecutive failures per job (thresholds are per job — e.g. nine `live-stats` failures in a row, 45 s at its 5 s tick) and again on recovery. A single failed tick is noise by design, since the next tick retries; that is why the threshold is a streak and why the reporter retries a failed report once. The alerts reach the owners by push.
 - **A crashed or restart-looping process** is caught by Railway: the project webhook (deploy failed, crashed, out of memory) posts to the data-platform's `/v1/webhooks/railway`, which alerts the owners, and the service's healthcheck path is `/health`.
-- **A hung process, stopped clocks, or a data-platform that can't take the reports** report nothing, so an outside monitor listens for their absence: with `HEARTBEAT_URL` set (a Better Stack or Healthchecks heartbeat), a clock run's success report that reached the data-platform pings it, at most once a minute. Event runs don't ping, so the listener alone can't keep the monitor quiet while the clocks have stopped. Something succeeds every two minutes all day (`availability`), so a monitor set to expect a ping every 5 minutes hears within minutes when they stop. Once the sources are the flows', that ping comes from `flows`: Restate taking the clock's beat proves nothing about the data-platform, so the read's own success report pings, and `flows` needs `HEARTBEAT_URL` too. The same URL on both services will do. On a game night `live-stats` pings from the clock as well, so a monitor of its own for each also tells when only the flows went quiet.
+- **A hung process, stopped clocks, or a data-platform that can't take the reports** report nothing, so the [watcher](#the-watcher) asks. `GET /working` here answers `503` once no clock run has ended well for ten minutes (something does every two minutes all day: `availability`); event runs don't count, so the listener alone can't cover for clocks that have stopped. Once the sources are the flows', a beat that Restate took proves nothing about the data-platform, so `flows` has a `GET /working` of its own: `503` once no source's read has been reported for ten minutes.
 
 For a manual look, `GET /health` says which commit is running and `GET /status` shows every job's last result, last error and next fire time. Every trigger logs a `correlation_id` that the data-platform echoes on its `http_request` line (see Logging), so a failed run can be followed into the request it made.
 
@@ -332,7 +340,7 @@ Nothing else changes: `cmd/clock/main.go` registers whatever the registry return
 
 The `clock` service, built from `Dockerfile.clock` (`RAILWAY_DOCKERFILE_PATH`), always on (this is **not** a Railway cron-schedule service — the process schedules itself).
 
-- Variables: `DATA_PLATFORM_URL` (the data-platform on the private network, `http://data-platform:8001`), `PIPELINE_API_TOKEN` (must match the data-platform's), `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`, the private URL, for events), `FEATURES_SERVER_ENDPOINT` and `FEATURES_TOKEN` (references to the backend's variables of those names), `BACKEND_INTERNAL_URL` (a reference to the data-platform's), `RESTATE_INGRESS_URL` once the game nights are the flows', optionally `HEARTBEAT_URL` and `LOG_LEVEL`.
+- Variables: `DATA_PLATFORM_URL` (the data-platform on the private network, `http://data-platform:8001`), `PIPELINE_API_TOKEN` (must match the data-platform's), `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`, the private URL, for events), `FEATURES_SERVER_ENDPOINT` and `FEATURES_TOKEN` (references to the backend's variables of those names), `BACKEND_INTERNAL_URL` (a reference to the data-platform's), `RESTATE_INGRESS_URL` once the game nights are the flows', optionally `LOG_LEVEL`.
 - Health check: `GET /health` on Railway's `PORT` (the service falls back to it when `HTTP_PORT` is unset). Always `200` while the process runs, so a failing check means the process is down, not degraded.
 - Alerts: none from this service — see **Alerting**. The project webhook for failed, crashed and out-of-memory deploys points at the data-platform's `/v1/webhooks/railway`.
 - Restart policy: always. On `SIGTERM` the scheduler stops accepting ticks, in-flight runs get `DRAIN_TIMEOUT` to finish, then the HTTP server closes.
@@ -385,8 +393,17 @@ plus `retry: 2000` when it opens, a `: ping` comment every 20 s, and an end afte
 | `LIVE_WIRE_MAX_STREAMS` / `LIVE_WIRE_MAX_PER_ADDR` | `2000` / `8` | Caps (503 / 429 past them, with `Retry-After`). |
 | `LIVE_WIRE_BUFFER` | `64` | Events a stream may fall behind before it is cut. |
 | `LIVE_WIRE_HEARTBEAT` / `LIVE_WIRE_STREAM_LIFE` | `20s` / `10m` | |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy ([moxie](https://github.com/court-vision/moxie)): its private URL, and its bearer. Without both, nothing is measured. |
 
 The wire also serves `GET /health` and `GET /status` (streams, sheets taken, the held sheet), and logs one `wire_published` line per sheet (`kind`, what changed, `finals`, `streams`, `bytes`, `lag_ms` from the sheet's newest write to its arrival) and one `wire_plays_published` per batch of plays (`changes`, `plays`, `sent`, `bytes`). The clock logs `live_wire_forward_failed` when a sheet or the plays (`what`) do not get through, and `live_wire_answer_unread` when an answer can't be read.
+
+**What it measures**, by [moxie's Go client](https://github.com/court-vision/moxie/tree/main/clients/go), which is in `cmd/notifier` too:
+
+| Metric | One point for | Its value |
+|---|---|---|
+| `api.request` | each request, by route. A stream's counts as its first bytes go out | how long the answer took |
+| `wire.push` | a sheet (`sheet`) or a game's plays (`plays`) that went to at least one stream | how old the change was: since the sheet's newest write, or since its latest play happened. A correction of an old play isn't one |
+| `wire.stream` | a stream, as it ends, by the kinds of topics it was on (`sheet`, `plays`, `game`). The label `end` says why: `left`, `life`, `behind` or `closing` | how long it was open |
 
 Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-wire`, `LIVE_WIRE_TOKEN` set, a public domain; on the clock's service, `LIVE_WIRE_URL` (the wire's private URL, `http://<service>.railway.internal:<port>`) and `LIVE_WIRE_TOKEN` (a reference to the wire's). Run it locally with `LIVE_WIRE_TOKEN=dev go run ./cmd/live-wire`.
 
@@ -411,6 +428,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 - **With Postgres down** it still reaches the owners (`OPS_ALERT_USER_IDS`): it keeps their address, devices and picks, read as it starts and again on each send to them. `/health` answers `503` until it has read them once, so a build deployed while Postgres is down doesn't replace the one that knows them.
 - **A device that is gone** (`404` or `410`) has its row deleted, and so has one whose endpoint isn't one of the browser vendors' push services, which is never posted to. Other failures are counted on the row.
 - **No address and no endpoint is logged**, nor in an error it answers.
+- **Each call is measured** as `api.request`: how long it took and what it was answered.
 
 | Notifier variable | Default | Description |
 |---|---|---|
@@ -421,9 +439,29 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 | `OPS_ALERT_USER_IDS` | none | The owners, comma separated. |
 | `NOTIFICATION_FROM_EMAIL` | `alerts@courtvision.dev` | |
 | `VAPID_SUBJECT` | `https://www.courtvision.dev` | Whom a push service may write to about the pushes. |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy: its private URL, and its bearer. Without both, nothing is measured. |
 | `PORT` | `8084` | Railway injects it. |
 
-Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notifier`, the variables above, health check `/health` and a public domain, so that an outside monitor can ask `/health` too. Callers use the private one. Give it 45 seconds to drain, so a deploy doesn't cut off a send. Tests: `go test ./internal/notify/` plays the push services and Resend itself. `NOTIFIER_TEST_DATABASE_URL`, a superuser on a throwaway Postgres, adds the queries, run as the user that `role.sql` makes.
+Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notifier`, the variables above, health check `/health`, no public domain. Give it 45 seconds to drain, so a deploy doesn't cut off a send. Tests: `go test ./internal/notify/` plays the push services and Resend itself. `NOTIFIER_TEST_DATABASE_URL`, a superuser on a throwaway Postgres, adds the queries, run as the user that `role.sql` makes.
+
+## The watcher
+
+`cmd/watcher` asks every service once a minute whether it is up, and posts to a Discord channel when one isn't and when it is back. It took the place of Better Stack in December 2026, and it is the one loop we run beside the clock's (James, 2026-12-28: "This is exempt from my no loop / poll rule since it's essentially an external service"). It stands apart from what it watches: it posts to Discord by itself, not through the notifier or the metrics proxy, it needs no database, and what it knows is in memory.
+
+- **Up** is a 2xx within ten seconds. Two misses in a row are news, and so are two good answers after that, so a deploy or a hiccup says nothing. What changes in one round is one message. A refusal's own words go with it when they are plain text: `🔴 clock is down: answered 503, nothing got done for 11 minutes`.
+- **A message Discord didn't take** is sent again after the next round, with how old it is.
+- **As it starts** it posts how many services it watches and who didn't answer. `/health` answers `503` until Discord has taken a message, so a build that can't tell anybody never replaces one that can. A webhook that is gone ends the process, and Railway's webhook for crashes tells the owners.
+- **What it can't tell:** that Railway itself is down, since it runs there. https://status.railway.com has a Subscribe button for that.
+
+| Variable (`watcher`) | Default | |
+|---|---|---|
+| `ALERT_WEBHOOK_URL` | required | The Discord webhook of a private channel. Who has it can post there: it is never logged. |
+| `WATCH_SERVICES` | required | What to watch: `name=address`, one a line. A new service needs a line here and no merge. |
+| `PORT` | `8086` | Railway injects it. |
+
+Give a service that people reach from outside its public address (then Railway's edge is checked too), and any other its private one, as references: `moxie=http://${{moxie.RAILWAY_PRIVATE_DOMAIN}}:${{moxie.PORT}}/health`. For the clock and the flows ask `/working`: their `/health` answers for as long as the process runs. Leave out a service that sleeps when idle, since asking would keep it awake.
+
+Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.watcher`, health check `/health`, restart policy always, no public domain.
 
 ## Durable flows on Restate
 
@@ -513,11 +551,10 @@ lists it, the process exits with an error and Railway starts it again.
 | `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. With the game nights, the calendar then runs its two jobs. Without them those aren't run, and one without the other is refused at startup. |
 | `SOURCES_IN_FLOWS` | `false` | `true`: `Source`, `NewsReader`, `LateScratch` and `Team` are served, and the calendar's `pre-game`. Needs the game nights (the service doesn't start otherwise). |
 | `LEAGUES_IN_FLOWS` | `false` | `true`: `League` is served (see **The leagues**). Needs the game nights (the service doesn't start otherwise). |
-| `HEARTBEAT_URL` | — | The outside monitor's, as on the clock: a `GET` after the success report of a source's read reaches the data platform, at most once a minute (see **Alerting**). |
 | `RESTATE_ADMIN_URL` | — | Restate's admin API (`http://${{restate.RAILWAY_PRIVATE_DOMAIN}}:9070`). Unset: no registration. |
 | `RESTATE_INGRESS_URL` | the admin API's host, port 8080 | Restate's ingress, where it asks for the timers to be restored. |
 | `FLOWS_SELF_URL` | `http://$RAILWAY_PRIVATE_DOMAIN:$PORT` | This service, as Restate reaches it. |
-| `RESTATE_IDENTITY_KEYS` | required | Restate's request identity public key (`publickeyv1_...`; comma-separated while a key rotates): only requests Restate signed are served (anything else gets a 401 before a handler runs; `/health` stays open). `off` serves any caller, with a warning at startup: for a local run only. |
+| `RESTATE_IDENTITY_KEYS` | required | Restate's request identity public key (`publickeyv1_...`; comma-separated while a key rotates): only requests Restate signed are served (anything else gets a 401 before a handler runs; `/health` and `/working` stay open). `off` serves any caller, with a warning at startup: for a local run only. |
 | `PORT` | `9080` | |
 
 Restate signs what it sends with an ed25519 key that its image makes on the first boot, on its volume

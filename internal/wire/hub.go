@@ -110,6 +110,23 @@ func (h *Hub) leave(st *stream) {
 	h.remove(st)
 }
 
+// whyEnded says which end a stream came to, before it leaves. lived: it ran its time.
+func (h *Hub) whyEnded(st *stream, lived bool) string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, kept := h.streams[st]
+	switch {
+	case lived:
+		return endLife
+	case kept:
+		return endLeft
+	case h.closed:
+		return endClosing
+	default:
+		return endBehind
+	}
+}
+
 // remove takes st out; h.mu held. Safe to call twice.
 func (h *Hub) remove(st *stream) {
 	if _, ok := h.streams[st]; !ok {

@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/court-vision/moxie/clients/go/metrics"
 )
 
 const token = "a-token"
@@ -86,6 +88,30 @@ func TestOnlyTheCallAndHealthAreServed(t *testing.T) {
 		if w.Code != want {
 			t.Errorf("%s: %d", path, w.Code)
 		}
+	}
+}
+
+func TestEachCallIsMeasured(t *testing.T) {
+	measured, stop := metrics.Recording()
+	defer stop()
+	w := newWorld(t)
+	h := NewHandler(token, w.sender.Send, w.sender.KnowOwners)
+	const good = `{"key":"k","user_id":1,"by":"push","title":"Wembanyama is out","body":"He is out."}`
+	call(t, h, "Bearer "+token, good)
+	call(t, h, "", good)
+	w.db.down = true
+	call(t, h, "Bearer "+token, strings.Replace(good, `"k"`, `"k2"`, 1))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/health", nil))
+
+	var got []string
+	for _, p := range measured() {
+		if p.Metric != "api.request" || *p.Subject != "POST /v1/send" || p.Value == nil {
+			t.Errorf("%+v", p)
+		}
+		got = append(got, string(p.Outcome)+" "+p.Labels["status"])
+	}
+	if want := "ok 200, refused 401, failed 503"; strings.Join(got, ", ") != want {
+		t.Errorf("%v, want %s", got, want)
 	}
 }
 
