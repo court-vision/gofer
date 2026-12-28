@@ -51,8 +51,10 @@ const appHost = "courtvision.dev"
 // two can't drift apart.
 type VAPIDKey struct{ private, public string }
 
-// ParseVAPIDKey reads the private half: a P-256 scalar of 32 bytes in base64url, as
-// cv_core.web_push.generate_vapid_keys prints it.
+// Public is the half that browsers subscribe with, in base64url.
+func (k VAPIDKey) Public() string { return k.public }
+
+// ParseVAPIDKey reads the private half: a P-256 scalar, which is 32 bytes, in base64url.
 func ParseVAPIDKey(text string) (VAPIDKey, error) {
 	if text == "" {
 		return VAPIDKey{}, errors.New("VAPID_PRIVATE_KEY is required")

@@ -207,11 +207,11 @@ func TestWhatAPushShows(t *testing.T) {
 }
 
 func TestParseVAPIDKey(t *testing.T) {
-	// A pair from cv_core.web_push.generate_vapid_keys, made for this test
+	// A pair made for this test
 	const private, public = "TyjgrLS8srVp4Cqs_8-IhvTfSFqcHzNu1ZCFd2Zwpgw", "BC2DcMn8UI27korHSDYAC1NQY8Za8f6r9BfV-XlMmXKdYwod8vhsPDXZtvrvpaxNsW0z7aKysuCDWw-UC0pg8Ag"
 	for _, text := range []string{private, private + "="} {
 		key, err := ParseVAPIDKey(text)
-		if err != nil || key.public != public || key.private != private {
+		if err != nil || key.Public() != public || key.private != private {
 			t.Errorf("%q: %+v, %v", text, key, err)
 		}
 	}
