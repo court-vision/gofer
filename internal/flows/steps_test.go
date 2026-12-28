@@ -55,7 +55,7 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 // Each object serves every command our services send it, and what the flows send
 // each other: no more and no fewer, since registration waits for exactly these.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
-	for leagues, count := range map[bool]int{false: 13, true: 14} {
+	for leagues, count := range map[bool]int{false: 14, true: 15} {
 		services := Connect(Config{Leagues: leagues}, zerolog.Nop())
 		served := map[string][]string{}
 		for _, def := range services.Objects() {
@@ -123,6 +123,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	others.answers(backend.SaveSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
 	others.answers("/v1/rerun", bare(`{"new_prices":true}`))
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
+	others.answers(backend.RunCheckinPath("31"), backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone})
 	others.answers(backend.RunAsksPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeLooked})
 	others.answers(backend.RedactOldQuestionsPath(), backend.RetentionAnswer{Redacted: 1, DueAt: time.Now()})
 	others.answers(metrics.RunJobPath(cleanUpJob), bare(`{"did":"2 days gone","due_at":"2026-12-28T10:00:00Z"}`))
@@ -161,6 +162,9 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	}
 	_, _ = services.Backend.AnswerLateScratch(ctx, backend.ScratchedPlayer{})
 	_, _ = services.Backend.LookAtTeam(ctx, "7", backend.LookAtTeam{})
+	if ran, err := services.Backend.RunCheckin(ctx, "31", backend.RunCheckin{}); err != nil || ran.Outcome != backend.CheckinOutcomeDone {
+		t.Fatalf("the check-in = %+v, %v", ran, err)
+	}
 	if _, err := services.Backend.SaveSettings(ctx, "11", backend.SaveSettings{GoodUntil: time.Now().Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
@@ -181,8 +185,53 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		t.Fatalf("reported %v\nwant %v", got, want)
 	}
 	time.Sleep(50 * time.Millisecond)
-	if n := len(platform.askedOf(jobRuns)); n != len(want) {
-		t.Fatalf("%d reports, want %d", n, len(want))
+	// A check-in's own run stands under the same name as the look that starts one
+	if n := len(platform.askedOf(jobRuns)); n != len(want)+1 {
+		t.Fatalf("%d reports, want %d", n, len(want)+1)
+	}
+}
+
+// A check-in is one run however often the backend is asked: three calls in a row that fail are
+// an alert, and a backend that takes some seconds to come back fails more than that.
+func TestACheckinIsReportedOnceWithHowItEnded(t *testing.T) {
+	platform := newFakeBackend("tok")
+	srv := httptest.NewServer(platform)
+	defer srv.Close()
+	services := Connect(Config{BackendURL: srv.URL, Token: "tok", DataPlatformURL: srv.URL, FeaturesURL: srv.URL, FeaturesToken: "tok"}, zerolog.Nop())
+	platform.answers(jobRuns, struct{}{})
+	path := backend.RunCheckinPath("31")
+	platform.answers(path, http.StatusBadGateway, http.StatusNotFound, cutOff(`{"data":`), backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone},
+		http.StatusUnprocessableEntity)
+	run := func() error {
+		_, err := services.Backend.RunCheckin(t.Context(), "31", backend.RunCheckin{})
+		return err
+	}
+	for _, missed := range []string{"down", "a build from before the route", "cut off"} {
+		if err := run(); err == nil || restate.IsTerminalError(err) {
+			t.Fatalf("%s = %v, want an error that is tried again", missed, err)
+		}
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the run reported", func() bool { return len(platform.askedOf(jobRuns)) == 1 })
+	if got := reported(t, platform)["dime-checkins"]; got != "success 200" {
+		t.Fatalf("reported %q", got)
+	}
+
+	refused := run()
+	if !restate.IsTerminalError(refused) {
+		t.Fatalf("a refusal = %v", refused)
+	}
+	for i, end := range []struct {
+		err  error
+		want string
+	}{{refused, "failure 422"}, {restate.TerminalErrorf("asked for 20 minutes: 502"), "failure 0"}} {
+		services.Backend.CheckinGivenUp(time.Now(), end.err)
+		waitUntil(t, "the end reported", func() bool { return len(platform.askedOf(jobRuns)) == i+2 })
+		if got := reported(t, platform)["dime-checkins"]; got != end.want {
+			t.Fatalf("reported %q, want %q", got, end.want)
+		}
 	}
 }
 

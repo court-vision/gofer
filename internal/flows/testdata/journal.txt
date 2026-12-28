@@ -36,6 +36,10 @@ Calendar.Look
   checkCommand(c.Backend.Token, backend.CalendarObject, backend.CalendarLookCommand)
   timer.told(why)
 
+Checkin.Run
+  checkCommand(c.Backend.Token, backend.CheckinObject, backend.CheckinRunCommand)
+  restate.Run(restate.WithName("run"))
+
 Engine.Fire
   timer.took()
   restate.Get(restKey)
@@ -332,6 +336,7 @@ timer.took
   backend.CalendarObject, backend.CalendarLookCommand: Calendar.Look
   backend.CalendarObject, fireHandler: Calendar.Fire
   backend.CalendarObject, timeHandler: timer.Time
+  backend.CheckinObject, backend.CheckinRunCommand: Checkin.Run
   backend.LaneObject, backend.LaneChangeCommand: Lane.Change
   backend.LaneObject, backend.LaneStartCommand: Lane.Start
   backend.LaneObject, fireHandler: Lane.Fire
@@ -370,6 +375,8 @@ timer.took
   backend.AskScheduleCommand = "schedule"
   backend.CalendarLookCommand = "look"
   backend.CalendarObject = "Calendar"
+  backend.CheckinObject = "Checkin"
+  backend.CheckinRunCommand = "run"
   backend.LaneChangeCommand = "change"
   backend.LaneObject = "Lane"
   backend.LaneStartCommand = "start"
