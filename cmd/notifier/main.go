@@ -1,7 +1,7 @@
 // Command notifier is the notification service: it sends a push or an email to a
 // user, for any service that asks (POST /v1/send). See internal/notify.
 //
-// `notifier contract` prints the OpenAPI document of its call instead, which CI
+// `notifier contract` prints the OpenAPI document of its calls instead, which CI
 // publishes to typestry.
 package main
 
@@ -46,7 +46,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           notify.NewHandler(cfg.Token, sender.Send, sender.KnowOwners),
+		Handler:           notify.NewHandler(cfg.Token, cfg.VAPID.Public(), sender.Send, sender.KnowOwners),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

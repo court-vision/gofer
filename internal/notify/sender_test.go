@@ -60,6 +60,33 @@ func TestOneDeviceIsEnoughForAPush(t *testing.T) {
 	}
 }
 
+func TestTryingOneDevice(t *testing.T) {
+	w := newWorld(t)
+	try := func(device DeviceID) (Sent, error) {
+		t.Helper()
+		n := alert(WayPush)
+		n.DeviceID = &device
+		return w.send(n)
+	}
+	w.push = http.StatusGone
+	if sent, err := try(2); err != nil || sent != (Sent{}) {
+		t.Fatalf("one that is gone: %+v, %v", sent, err)
+	}
+	if len(w.pushes) != 1 || len(w.db.recorded) != 1 || !w.db.recorded[0].Gone {
+		t.Errorf("%d pushes, recorded %+v", len(w.pushes), w.db.recorded)
+	}
+	if sent, err := try(3); err != nil || sent != (Sent{}) || len(w.pushes) != 1 {
+		t.Errorf("one that isn't the user's: %+v, %v, %d pushes", sent, err, len(w.pushes))
+	}
+	w.push = http.StatusCreated
+	if sent, err := try(2); err != nil || sent != (Sent{Devices: 1}) || w.pushes[1].url != w.laptop.Endpoint {
+		t.Errorf("one that takes it: %+v, %v, %s", sent, err, w.pushes[1].url)
+	}
+	if len(w.emails) != 0 {
+		t.Errorf("%d emails", len(w.emails))
+	}
+}
+
 func TestEmailAloneAndBoth(t *testing.T) {
 	w := newWorld(t)
 	sent, err := w.send(alert(WayEmail))

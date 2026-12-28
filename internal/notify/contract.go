@@ -12,7 +12,7 @@ import (
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 )
 
-// The messages of the service's one call. They are written here and nowhere
+// The messages of the service's calls. They are written here and nowhere
 // else: CI publishes the document that Contract makes of them to typestry, which
 // writes the callers' types from it. So a change here is a change of contract.
 
@@ -21,6 +21,9 @@ type UserID int
 
 // TeamID is a team someone saved in Court Vision (usr.teams.team_id).
 type TeamID int
+
+// DeviceID is a browser that turned push on (usr.push_subscriptions.id).
+type DeviceID int
 
 // Way is how a notification goes out.
 type Way string
@@ -62,6 +65,8 @@ type Notification struct {
 	Body   string  `json:"body" minLength:"1" doc:"The email's text. A push needs it too, since one that no device takes goes by email"`
 	URL    string  `json:"url,omitempty" doc:"The page a tap on the push opens: a path on the app, or an https address on courtvision.dev, of at most 1000 characters. Anything else opens the app's start"`
 	Tag    string  `json:"tag,omitempty" doc:"A newer push with the same tag replaces the older one on the phone. Left out, it is the key"`
+
+	DeviceID *DeviceID `json:"device_id,omitempty" doc:"One of the user's devices, to see whether a push reaches it. It goes to that one alone, by push: when it isn't taken, the answer has no devices, and no email goes instead"`
 }
 
 // Sent is what went out.
@@ -69,6 +74,11 @@ type Sent struct {
 	Devices int  `json:"devices" doc:"How many devices a push service took it for. That is no proof that a phone showed it"`
 	Email   bool `json:"email" doc:"Whether an email went"`
 	Off     bool `json:"off" doc:"The user has this kind of alert switched off, so nothing went out and nothing failed"`
+}
+
+// PushKey is what a browser needs before it can turn push on.
+type PushKey struct {
+	PublicKey string `json:"public_key" doc:"The key a browser subscribes with (its applicationServerKey), in base64url"`
 }
 
 func words(r huma.Registry, name, says string, each ...[2]string) *huma.Schema {
@@ -101,6 +111,10 @@ func (UserID) Schema(r huma.Registry) *huma.Schema {
 
 func (TeamID) Schema(r huma.Registry) *huma.Schema {
 	return id(r, "TeamId", "a team someone saved in Court Vision (usr.teams.team_id), not an NBA team")
+}
+
+func (DeviceID) Schema(r huma.Registry) *huma.Schema {
+	return id(r, "DeviceId", "a browser that turned push on (usr.push_subscriptions.id)")
 }
 
 func (Way) Schema(r huma.Registry) *huma.Schema {
@@ -139,8 +153,14 @@ func (Sent) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
 	return s
 }
 
+func (PushKey) TransformSchema(_ huma.Registry, s *huma.Schema) *huma.Schema {
+	s.Description = "What a browser needs before it can turn push on."
+	return s
+}
+
 type sendIn struct{ Body Notification }
 type sendOut struct{ Body Sent }
+type pushKeyOut struct{ Body PushKey }
 
 // The errors a send can end in. Anything else is a mistake here, and a 500.
 var (
@@ -154,12 +174,12 @@ var (
 
 type sendFunc = func(context.Context, Notification) (Sent, error)
 
-// newAPI registers the call on mux, for who has the token. send is nil when only the
+// newAPI registers the calls on mux, for who has the token. send is nil when only the
 // document is wanted.
-func newAPI(mux *http.ServeMux, token string, send sendFunc) huma.API {
+func newAPI(mux *http.ServeMux, token, publicKey string, send sendFunc) huma.API {
 	cfg := huma.DefaultConfig("notifier", "1")
 	cfg.Info.Description = "Sends a push or an email to a user, for any service that asks."
-	// Only the call itself is served: the contract is in typestry, and what an answer
+	// Only the calls themselves are served: the contract is in typestry, and what an answer
 	// holds is the contract's, without Huma's link to its schema.
 	cfg.OpenAPIPath, cfg.DocsPath, cfg.SchemasPath, cfg.CreateHooks = "", "", "", nil
 	cfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{"HTTPBearer": {Type: "http", Scheme: "bearer"}}
@@ -188,6 +208,9 @@ func newAPI(mux *http.ServeMux, token string, send sendFunc) huma.API {
 		if in.Body.By == WayPick && in.Body.Kind == nil {
 			return nil, huma.Error422UnprocessableEntity("by the user's pick needs a kind")
 		}
+		if in.Body.DeviceID != nil && in.Body.By != WayPush {
+			return nil, huma.Error422UnprocessableEntity("to one device goes by push alone")
+		}
 		sent, err := send(ctx, in.Body)
 		switch {
 		case err == nil:
@@ -202,10 +225,19 @@ func newAPI(mux *http.ServeMux, token string, send sendFunc) huma.API {
 			return nil, err
 		}
 	})
+	huma.Register(api, huma.Operation{
+		OperationID: "push-key",
+		Method:      http.MethodGet,
+		Path:        "/v1/push-key",
+		Description: "The key a browser subscribes to pushes with. Every device's subscription is tied to it, so it stays the same for as long as the service has the same private key.",
+		Errors:      []int{http.StatusUnauthorized},
+	}, func(context.Context, *struct{}) (*pushKeyOut, error) {
+		return &pushKeyOut{Body: PushKey{PublicKey: publicKey}}, nil
+	})
 	return api
 }
 
 // Contract is the service's OpenAPI document, for typestry.
 func Contract() ([]byte, error) {
-	return json.MarshalIndent(newAPI(http.NewServeMux(), "", nil).OpenAPI(), "", "  ")
+	return json.MarshalIndent(newAPI(http.NewServeMux(), "", "", nil).OpenAPI(), "", "  ")
 }

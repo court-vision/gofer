@@ -150,19 +150,27 @@ func (s *Sender) Send(ctx context.Context, n Notification) (Sent, error) {
 	}
 
 	if way != string(WayEmail) && r.sent.Devices == 0 {
-		outcomes := s.push.To(ctx, who.Devices, payload(n))
+		devices := who.Devices
+		if n.DeviceID != nil {
+			devices = slices.DeleteFunc(slices.Clone(devices), func(d Device) bool { return d.ID != int(*n.DeviceID) })
+		}
+		outcomes := s.push.To(ctx, devices, payload(n))
 		for i, o := range outcomes {
 			if o.OK {
 				r.sent.Devices++
 			} else {
-				log.Warn().Int("device_id", who.Devices[i].ID).Int("status", o.Status).Bool("gone", o.Gone).Msg("push_failed")
+				log.Warn().Int("device_id", devices[i].ID).Int("status", o.Status).Bool("gone", o.Gone).Msg("push_failed")
 			}
 		}
 		if read {
-			if err := s.people.Record(ctx, n.UserID, who.Devices, outcomes); err != nil {
+			if err := s.people.Record(ctx, n.UserID, devices, outcomes); err != nil {
 				log.Warn().Err(err).Msg("push_unrecorded")
 			}
 		}
+	}
+	if n.DeviceID != nil && r.sent.Devices == 0 {
+		log.Info().Int("device_id", int(*n.DeviceID)).Msg("device_not_reached")
+		return Sent{}, nil // that is the answer: whoever tries a device is there to read it
 	}
 	if way != string(WayPush) || r.sent.Devices == 0 {
 		to := who.Address
