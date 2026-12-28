@@ -60,7 +60,7 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 // proxy's address adds its list alone: its jobs are the calendar's.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
 	cfg := Config{BackendURL: "http://backend", Token: "tok"}
-	team := []string{"Account", "Ask", "Lane", "Pickup", "Timers"}
+	team := []string{"Account", "Ask", "Checkin", "Lane", "Pickup", "Timers"}
 	for _, c := range []struct {
 		platform, features, metrics string
 		sources, leagues            bool
@@ -71,13 +71,13 @@ func TestTheObjectsServeTheirCommands(t *testing.T) {
 		{"", "", "http://metrics", false, false, team, []string{"rows"}},
 		{"http://data", "", "", true, true, team, []string{"rows"}},
 		{"", "http://features", "", true, true, team, []string{"rows"}},
-		{"http://data", "http://features", "", false, false, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "Morning", "Night", "Pickup", "Timers"},
+		{"http://data", "http://features", "", false, false, []string{"Account", "Ask", "Calendar", "Checkin", "Engine", "Lane", "Morning", "Night", "Pickup", "Timers"},
 			[]string{"rows", "game-nights"}},
-		{"http://data", "http://features", "http://metrics", false, false, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "Morning", "Night", "Pickup",
+		{"http://data", "http://features", "http://metrics", false, false, []string{"Account", "Ask", "Calendar", "Checkin", "Engine", "Lane", "Morning", "Night", "Pickup",
 			"Timers"}, []string{"rows", "game-nights", "metrics"}},
-		{"http://data", "http://features", "", false, true, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "League", "Morning", "Night", "Pickup",
+		{"http://data", "http://features", "", false, true, []string{"Account", "Ask", "Calendar", "Checkin", "Engine", "Lane", "League", "Morning", "Night", "Pickup",
 			"Timers"}, []string{"rows", "game-nights"}},
-		{"http://data", "http://features", "", true, false, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "LateScratch", "Morning", "NewsReader",
+		{"http://data", "http://features", "", true, false, []string{"Account", "Ask", "Calendar", "Checkin", "Engine", "Lane", "LateScratch", "Morning", "NewsReader",
 			"Night", "Pickup", "Source", "Team", "Timers"}, []string{"rows", "game-nights"}},
 	} {
 		cfg.DataPlatformURL, cfg.FeaturesURL, cfg.MetricsURL, cfg.Sources, cfg.Leagues = c.platform, c.features, c.metrics, c.sources, c.leagues
@@ -165,6 +165,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	others.answers(backend.SaveSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
 	others.answers("/v1/rerun", bare(`{"refreshed":{"outcome":"rerun","players":3}}`))
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
+	others.answers(backend.RunCheckinPath("31"), backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone})
 	others.answers(backend.RunAsksPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeLooked})
 	others.answers(backend.RedactOldQuestionsPath(), backend.RetentionAnswer{Redacted: 1, DueAt: time.Now()})
 	others.answers(metrics.RunJobPath(cleanUpJob), bare(`{"did":"2 days gone","due_at":"2026-12-28T10:00:00Z"}`))
@@ -206,6 +207,9 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	}
 	_, _ = services.Backend.AnswerLateScratch(ctx, backend.ScratchedPlayer{})
 	_, _ = services.Backend.LookAtTeam(ctx, "7", backend.LookAtTeam{})
+	if ran, err := services.Backend.RunCheckin(ctx, "31", backend.RunCheckin{}); err != nil || ran.Outcome != backend.CheckinOutcomeDone {
+		t.Fatalf("the check-in = %+v, %v", ran, err)
+	}
 	if _, err := services.Backend.SaveSettings(ctx, "11", backend.SaveSettings{GoodUntil: time.Now().Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
@@ -226,8 +230,9 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		t.Fatalf("reported %v\nwant %v", got, want)
 	}
 	time.Sleep(50 * time.Millisecond)
-	if n := len(platform.askedOf(jobRuns)); n != len(want) {
-		t.Fatalf("%d reports, want %d", n, len(want))
+	// A check-in's own run stands under the same name as the look that starts one
+	if n := len(platform.askedOf(jobRuns)); n != len(want)+1 {
+		t.Fatalf("%d reports, want %d", n, len(want)+1)
 	}
 }
 

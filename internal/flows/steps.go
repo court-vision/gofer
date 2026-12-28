@@ -33,6 +33,8 @@ const (
 	newsTimeout     = 4 * time.Minute  // a read of the feeds; the news reader's run, a few requests to an outside model
 	scratchTimeout  = 9 * time.Minute  // a late scratch reads, and may write, the board of every team that wants it
 	teamTimeout     = 2 * time.Minute  // a look at a team Dime runs: a check-in is begun, not waited for
+	checkinTimeout  = 8 * time.Minute  // a check-in: the backend's own limit is 6 minutes, and a second call waits for the first
+	checkinPatience = 20 * time.Minute // how long a check-in is asked again: a little past when the backend counts it as dead
 	leagueTimeout   = 2 * time.Minute  // a look at a league: half a second as a rule, unless ESPN keeps us waiting
 )
 
@@ -225,6 +227,12 @@ func (b *Backend) AnswerLateScratch(ctx context.Context, change backend.Scratche
 // LookAtTeam records what a team heard and starts its check-in, if one is due.
 func (b *Backend) LookAtTeam(ctx context.Context, teamID string, heard backend.LookAtTeam) (backend.TeamAnswer, error) {
 	return post[backend.TeamAnswer](ctx, b.as("dime-checkins"), teamTimeout, backend.LookAtTeamPath(teamID), heard)
+}
+
+// RunCheckin runs a check-in the backend has claimed, to its end. Its run stands under the
+// same name as the looks that start one.
+func (b *Backend) RunCheckin(ctx context.Context, checkinID string, cmd backend.RunCheckin) (backend.CheckinAnswer, error) {
+	return post[backend.CheckinAnswer](ctx, b.as("dime-checkins"), checkinTimeout, backend.RunCheckinPath(checkinID), cmd)
 }
 
 // SaveSettings stores what a user saved. Its caller waits a little past the time the

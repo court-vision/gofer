@@ -74,6 +74,7 @@ func (s Services) Objects() []restate.ServiceDefinition {
 		Lane{Backend: s.Backend}.Definition(),
 		Ask{Backend: s.Backend}.Definition(),
 		Account{Backend: s.Backend, Serving: serving}.Definition(),
+		Checkin{Backend: s.Backend}.Definition(),
 		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Metrics: s.Metrics, Serving: serving}.Definition(),
 	}
 	if serving.GameNights {
@@ -105,6 +106,7 @@ func (s Services) Handlers() map[string][]string {
 		backend.LaneObject:    LaneHandlers,
 		backend.AskObject:     AskHandlers,
 		backend.AccountObject: AccountHandlers,
+		backend.CheckinObject: CheckinHandlers,
 		TimersObject:          TimersHandlers,
 	}
 	serving := s.serving()

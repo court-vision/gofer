@@ -1,5 +1,5 @@
 // Package flows holds the durable flows that run on Restate (Backboard row
-// restate-flows): a team's (the Pickup, Lane and Ask objects), a game night's
+// restate-flows): a team's (the Pickup, Lane, Ask and Checkin objects), a game night's
 // (Night, Morning, Calendar and Engine), the outside sources and what follows from
 // them (Source, NewsReader, LateScratch and Team), a user's settings (Account), and
 // Timers, which sets their timers again from the database.

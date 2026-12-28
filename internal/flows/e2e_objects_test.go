@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,6 +161,47 @@ func askEndToEnd(t *testing.T, fake *fakeBackend) {
 		t.Fatalf("cancel = %+v", got)
 	}
 	waitUntil(t, "the asks left timed", func() bool { return state()["timer"] != "" })
+}
+
+func checkinEndToEnd(t *testing.T, fake *fakeBackend) {
+	key, _ := teamID()
+	path := backend.RunCheckinPath(key)
+	budget := backend.SpendID(9)
+	cmd := backend.RunCheckin{ReservationID: &budget}
+	raw, _ := json.Marshal(cmd)
+
+	// The backend dies in the middle of it, isn't back yet at the next call, and then runs it to its end
+	fake.answers(path, cutOff(`{"data":`), http.StatusBadGateway, backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone})
+	got := callOn[backend.CheckinAnswer](t, backend.CheckinObject, key, backend.CheckinRunCommand, cmd, "checkin-"+key)
+	if got.Outcome != backend.CheckinOutcomeDone {
+		t.Fatalf("run = %+v", got)
+	}
+	asked := fake.askedOf(path)
+	if len(asked) != 3 || asked[0] != asked[2] || !strings.Contains(asked[2], `"reservation_id":9`) {
+		t.Fatalf("the backend was asked %q", asked)
+	}
+
+	// The same command again, as the backend sends it when it doesn't know whether the first arrived
+	status, out := sendTo(t, backend.CheckinObject, key, backend.CheckinRunCommand+"/send", raw, "checkin-"+key,
+		ingress.SignCommand(testToken, backend.CheckinObject, key, backend.CheckinRunCommand, raw))
+	if status >= 300 {
+		t.Fatalf("sent again = %d %s", status, out)
+	}
+	if status, _ := sendTo(t, backend.CheckinObject, key, backend.CheckinRunCommand, raw, "", "not signed"); status != http.StatusUnauthorized {
+		t.Fatalf("without a signature = %d", status)
+	}
+	if n := len(fake.askedOf(path)); n != 3 {
+		t.Fatalf("the backend was asked %d times", n)
+	}
+
+	// What the backend refuses isn't asked again
+	refused, _ := teamID()
+	fake.answers(backend.RunCheckinPath(refused), http.StatusUnprocessableEntity)
+	status, _ = sendTo(t, backend.CheckinObject, refused, backend.CheckinRunCommand, raw, "",
+		ingress.SignCommand(testToken, backend.CheckinObject, refused, backend.CheckinRunCommand, raw))
+	if n := len(fake.askedOf(backend.RunCheckinPath(refused))); status != http.StatusUnprocessableEntity || n != 1 {
+		t.Fatalf("a refusal = %d after %d calls", status, n)
+	}
 }
 
 func timersEndToEnd(t *testing.T, fake *fakeBackend) {

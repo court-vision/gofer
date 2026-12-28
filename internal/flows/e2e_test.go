@@ -96,6 +96,7 @@ func TestEndToEnd(t *testing.T) {
 		Bind(Lane{Backend: steps, Retry: retry}.Definition()).
 		Bind(Ask{Backend: steps, Retry: retry}.Definition()).
 		Bind(Account{Backend: steps, Serving: serving}.Definition()).
+		Bind(Checkin{Backend: steps}.Definition()).
 		Bind(Timers{Backend: steps, DataPlatform: looks, Metrics: measured, Serving: serving, Retry: retry, Again: 2 * time.Second}.Definition()).
 		Bind(Night{DataPlatform: looks, Serving: serving, Retry: retry}.Definition()).
 		Bind(Morning{DataPlatform: looks, Serving: serving, Retry: retry}.Definition()).
@@ -128,6 +129,7 @@ func TestEndToEnd(t *testing.T) {
 			"Pickup":      func(t *testing.T) { pickupEndToEnd(t, fake) },
 			"Lane":        func(t *testing.T) { laneEndToEnd(t, fake) },
 			"Ask":         func(t *testing.T) { askEndToEnd(t, fake) },
+			"Checkin":     func(t *testing.T) { checkinEndToEnd(t, fake) },
 			"Timers":      func(t *testing.T) { timersEndToEnd(t, fake) },
 			"game nights": func(t *testing.T) { gameNightsEndToEnd(t, platform, engine) },
 			"Source":      func(t *testing.T) { sourceEndToEnd(t, platform) },
