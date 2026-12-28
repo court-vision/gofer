@@ -399,7 +399,8 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Lane` ([`lane.go`](internal/flows/lane.go)) | a team's id | `start`, `change` (pause, resume, stop, where its owner hears of it) | the team's due decisions, all together; a switch is a pickup, whose own object is sent its time |
 | `Ask` ([`ask.go`](internal/flows/ask.go)) | a team's id | `schedule`, `cancel`, `look` (a check-in on the team ended: the asks waiting for it can go) | starts the team's asks that are due |
 | `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
-| `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
+| `Rankings` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
+| `Morning` (there too) | a day's date | none, and no time any more | hands a day it still holds over to `Rankings`, which took its place |
 | `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of) and `metrics-clean-up` (old points go) | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
 | `Engine` ([`engine.go`](internal/flows/engine.go)) | `nba` | `poke` (unsigned), from the flows, and from the data platform when something is changed by hand | the pricing engine prices again, and the night's new prices are kept |
 | `Source` ([`source.go`](internal/flows/source.go)) | an outside source: `availability`, `news`, `profiles`, `schedule` | `tick`, from the clock: its beat | reads the source, and passes on everything stored since the last answer |
@@ -541,7 +542,7 @@ it also runs the objects end to end against a fake backend, data platform and en
                                                         │      │        POST /v1/internal/flows/nights/{date}/look
                    a final box score is in the game log │      │ the game logs are stored
                                                         ▼      ▼
-    the sources' looks, and what is ─── poke ──► Engine/nba   Morning/{next day} ── a look at a time ──► .../mornings/{day}/look
+    the sources' looks, and what is ─── poke ──► Engine/nba   Rankings/{next day} ── a look at a time ──► .../mornings/{day}/look
     changed by hand (data platform)                 │  ▲            ▲
                                                     │  └── poke ────┴── time ── Calendar/day-turn, 3 AM ET
                                                     ▼
@@ -551,8 +552,10 @@ it also runs the objects end to end against a fake backend, data platform and en
 A **look** is one call that does one thing (runs one post-game pipeline, or one step of the morning). Its answer
 says what it did, when the object looks next (now, while there is more; nothing, once it is done), whether what
 the pricing engine reads has moved, and the times it sets for other objects. The data platform decides all of
-that from its own tables. The object keeps the time, and for a night the data platform's notes on it (`memory`:
-final, game logs stored, the batch that is running). A pipeline that failed is an answer like any other, with the
+that. The object keeps the time, and for a night and a morning the data platform's notes on it (`memory`: how each
+pipeline that its looks ran has gone, and for a night whether it is final and its game logs are stored). Those notes
+are what says that a pipeline has run, so a run by hand or a backfill is never taken for tonight's, and an
+answer that is lost has its pipeline run once more. A pipeline that failed is an answer like any other, with the
 time it is tried again; a call that fails is the usual miss, 30 seconds out and doubling.
 
 - **The night's state** goes from the clock to `Night/{date}/state` whenever it reads differently from the last
@@ -564,12 +567,12 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
   platform keep the night's: three tries, after which the failure is logged and the rerun stands, and never before
   `rest_until`, which that answer sets and the object keeps.
 - **Every run is reported** to the data platform (`/v1/internal/cron/job-runs`) under the job's name, as the
-  clock's are: `post-game` (Night), `daily-rankings` (Morning), a calendar job's own name, `engine-rerun`,
+  clock's are: `post-game` (Night), `daily-rankings` (Rankings), a calendar job's own name, `engine-rerun`,
   `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes` and `dime-asks`. Each call is a run, so one
   night is several of `post-game`. `success` means that the look was answered; a pipeline that failed inside it
   is the data platform's to alert on.
-- **A look may be long**: 10 minutes for a night or a calendar job, 17 for a morning, whose last step is the
-  analyst's run. One cut off by a deploy of this service is asked for again by the new build, and the data
+- **A look may be long**: 30 minutes for a night, 40 for a morning, 10 for a calendar job. The first two are far
+  more than a run takes, since one that answered too late would be run again and again. One cut off by a deploy of this service is asked for again by the new build, and the data
   platform answers that it is running and when to look back.
 
 ### The outside sources
@@ -582,7 +585,7 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
                              ├── a verdict for tonight ─────► LateScratch/{night}-{player} ──► backend .../late-scratches/answer
                              ├── about a Dime team's player ► Team/{id} ─────────────────────► backend .../teams/{id}/look
                              ├── news to read ──────────────► NewsReader/nba ── its claims ──► Source/availability looks
-                             └── the schedule moved ────────► Calendar/pre-game, Team/*, Morning, Night (their times)
+                             └── the schedule moved ────────► Calendar/pre-game, Team/*, Rankings, Night (their times)
 
  the desk ── settings ──► backend ── save ──► Account/{user} ──► backend .../accounts/{user}/save, then Calendar/pre-game and Team
 ```

@@ -25,9 +25,9 @@ const (
 	sweepTimeout   = 90 * time.Second // the daily sweep of old question texts, one update
 	metricsTimeout = 90 * time.Second // a job of the metrics proxy: an email it may wait for, or old points dropped
 
-	nightTimeout    = 10 * time.Minute // a look at a night runs one post-game pipeline
+	nightTimeout    = 30 * time.Minute // a look at a night runs one post-game pipeline, and its answer is the only note of that
 	calendarTimeout = 10 * time.Minute // a look at a job of the calendar runs it
-	morningTimeout  = 17 * time.Minute // a look at a morning runs one of its steps: the analyst's may take 15 minutes
+	morningTimeout  = 40 * time.Minute // a look at a morning runs one of its steps, likewise: a refit may take 20 minutes
 	pricesTimeout   = 10 * time.Second // keeping the night's prices: the engine's next rerun waits for it
 	sourceTimeout   = 5 * time.Minute  // a read of an outside source, its slowest (sourceRuns has each one's own)
 	newsTimeout     = 4 * time.Minute  // a read of the feeds; the news reader's run, a few requests to an outside model

@@ -141,6 +141,13 @@ Pickup.Schedule
   if
     timer.arm(answer.DueAt)
 
+Rankings.Fire
+  timer.took()
+  restate.Get(memoryKey)
+  looker.look(dataplatform.Look{Morning: memory})
+  timer.next(answer.DueAt, unanswered)
+  restate.Set(memoryKey, *cmp.Or(answer.Morning, memory))
+
 Source.Tick
   checkCommand(s.DataPlatform.Token, dataplatform.SourceObject, dataplatform.SourceTickCommand)
   timer.hold(beat.At)
@@ -321,6 +328,8 @@ timer.took
   MorningObject, timeHandler: timer.Time
   NewsReaderObject, fireHandler: looker.fire
   NewsReaderObject, timeHandler: timer.Time
+  RankingsObject, fireHandler: Rankings.Fire
+  RankingsObject, timeHandler: timer.Time
   TimersObject, fireHandler: Timers.Fire
   TimersObject, restoreHandler: Timers.Restore
   backend.AccountObject, backend.AccountSaveCommand: Account.Save
@@ -361,6 +370,7 @@ timer.took
   LateScratchObject = "LateScratch"
   MorningObject = "Morning"
   NewsReaderObject = "NewsReader"
+  RankingsObject = "Rankings"
   TimersObject = "Timers"
   backend.AccountObject = "Account"
   backend.AccountSaveCommand = "save"

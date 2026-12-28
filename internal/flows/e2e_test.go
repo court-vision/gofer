@@ -96,6 +96,7 @@ func TestEndToEnd(t *testing.T) {
 		Bind(Account{Backend: steps}.Definition()).
 		Bind(Timers{Backend: steps, DataPlatform: looks, Metrics: measured, Retry: retry, Again: 2 * time.Second, Leagues: true}.Definition()).
 		Bind(Night{DataPlatform: looks, Retry: retry}.Definition()).
+		Bind(Rankings{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(Morning{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(Calendar{DataPlatform: looks, Backend: steps, Metrics: measured, Retry: retry}.Definition()).
 		Bind(Engine{Features: features, DataPlatform: looks, Retry: retry}.Definition()).
@@ -331,7 +332,7 @@ func pickupEndToEnd(t *testing.T, fake *fakeBackend) {
 		id := newID()
 		for object, handlers := range map[string][]string{backend.PickupObject: {fireHandler, timeHandler, dropHandler},
 			backend.LaneObject: {fireHandler, timeHandler}, backend.AskObject: {fireHandler, timeHandler}, TimersObject: {fireHandler},
-			dataplatform.NightObject: {fireHandler, timeHandler}, MorningObject: {fireHandler, timeHandler},
+			dataplatform.NightObject: {fireHandler, timeHandler}, RankingsObject: {fireHandler, timeHandler}, MorningObject: {fireHandler, timeHandler},
 			backend.CalendarObject: {fireHandler, timeHandler}, dataplatform.EngineObject: {fireHandler},
 			dataplatform.SourceObject: {fireHandler, timeHandler}, NewsReaderObject: {fireHandler, timeHandler},
 			LateScratchObject: {changedHandler, fireHandler}, backend.TeamObject: {hearHandler, fireHandler, timeHandler},

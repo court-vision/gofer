@@ -1,7 +1,7 @@
 package flows
 
 // The game nights end to end (e2e_test.go starts Restate and serves them): Night,
-// Morning, Calendar and Engine, against a scripted data platform and engine. What the
+// Rankings, Calendar and Engine, against a scripted data platform and engine. What the
 // clock sends goes through the clock's own client (internal/ingress).
 //
 // There is one engine object, so what counts its runs goes one after another.
@@ -103,17 +103,24 @@ func gameNightsEndToEnd(t *testing.T, platform, engine *fakeBackend) {
 		mornings := func() []string { return platform.askedOf(dataplatform.LookAtMorningPath(morning)) }
 		state := func() map[string]string { return stateOf(t, dataplatform.NightObject, night) }
 		batch := "b1"
-		final, logged := dataplatform.NightMemory{Final: true}, dataplatform.NightMemory{Final: true, GameLogs: true}
-		running := dataplatform.NightMemory{Final: true, GameLogs: true, Batch: &batch}
+		ran := func(name string, runs int, failed bool) dataplatform.RanPipeline {
+			return dataplatform.RanPipeline{Pipeline: name, Runs: runs, StartedAt: now().UTC().Truncate(time.Second), Failed: failed, Succeeded: !failed}
+		}
+		final := dataplatform.NightMemory{Final: true}
+		failed := dataplatform.NightMemory{Final: true, Ran: []dataplatform.RanPipeline{ran("player_game_stats", 1, true)}}
+		running := dataplatform.NightMemory{Final: true, GameLogs: true, Batch: &batch, Ran: []dataplatform.RanPipeline{ran("player_game_stats", 2, false)}}
+		logged := dataplatform.NightMemory{Final: true, GameLogs: true, Ran: running.Ran}
+		boards := dataplatform.MorningMemory{Ran: []dataplatform.RanPipeline{ran("live_projection", 1, false), ran("daily_rankings", 1, false)}}
 		platform.answers(dataplatform.LookAtNightPath(night),
 			http.StatusBadGateway, // the data platform is down
-			dataplatform.LookAnswer{Did: "player_game_stats failed", DueAt: soon(5 * time.Second), Night: &final},
+			dataplatform.LookAnswer{Did: "player_game_stats failed", DueAt: soon(5 * time.Second), Night: &failed},
 			dataplatform.LookAnswer{Did: "stored the game logs", DueAt: now(), Reprice: true, Night: &running, Timed: []dataplatform.Timer{
 				{Object: "Season", Key: "2027", DueAt: *now()}, // one this build doesn't have
-				{Object: dataplatform.TimedObjectMorning, Key: morning, DueAt: *now()}}},
+				{Object: dataplatform.TimedObjectRankings, Key: morning, DueAt: *now()}}},
 			dataplatform.LookAnswer{Did: "every pipeline is done", Night: &logged})
 		platform.answers(dataplatform.LookAtMorningPath(morning),
-			dataplatform.LookAnswer{Did: "stored the boards", DueAt: now()}, dataplatform.LookAnswer{Did: "the analyst ran"})
+			dataplatform.LookAnswer{Did: "stored the boards", DueAt: now(), Morning: &boards}, http.StatusBadGateway,
+			dataplatform.LookAnswer{Did: "nothing is left to do"})
 		engine.answers(rerunPath, newPrices)
 		resting := soon(time.Hour)
 		platform.answers(dataplatform.KeepNightPricesPath(), dataplatform.NightPricesKept{RestUntil: resting})
@@ -130,7 +137,16 @@ func gameNightsEndToEnd(t *testing.T, platform, engine *fakeBackend) {
 
 		say(night, dataplatform.NightState{LinesAt: &second, Final: true})
 		waitUntil(t, "the night closed", func() bool { return state()["closed"] == "true" })
-		waitUntil(t, "the morning done", func() bool { return len(mornings()) == 2 && len(stateOf(t, MorningObject, morning)) == 0 })
+		waitUntil(t, "the morning done", func() bool {
+			s := stateOf(t, RankingsObject, morning)
+			return len(mornings()) == 3 && len(s) == 1 && s[memoryKey] != ""
+		})
+		for i, want := range []*dataplatform.MorningMemory{{}, &boards, &boards} {
+			var look dataplatform.Look
+			if err := json.Unmarshal([]byte(mornings()[i]), &look); err != nil || !reflect.DeepEqual(look.Morning, want) {
+				t.Fatalf("look %d at the morning was sent %s, want it to remember %+v", i+1, mornings()[i], want)
+			}
+		}
 		waitUntil(t, "the engine run on the game logs", func() bool { return runs() == 2 })
 		var remembered []dataplatform.NightMemory
 		for _, body := range looks() {
@@ -140,7 +156,7 @@ func gameNightsEndToEnd(t *testing.T, platform, engine *fakeBackend) {
 			}
 			remembered = append(remembered, *look.Night)
 		}
-		if want := []dataplatform.NightMemory{final, final, final, running}; !reflect.DeepEqual(remembered, want) {
+		if want := []dataplatform.NightMemory{final, final, failed, running}; !reflect.DeepEqual(remembered, want) {
 			t.Fatalf("the looks were sent %+v, want %+v", remembered, want)
 		}
 		if kept() != 1 {
@@ -184,7 +200,7 @@ func gameNightsEndToEnd(t *testing.T, platform, engine *fakeBackend) {
 		quality, night, morning := dataplatform.LookAtCalendarPath("data-quality"), "2026-12-24", "2026-12-25"
 		platform.answers(quality, dataplatform.LookAnswer{Did: "45 checks", DueAt: soon(24 * time.Hour)})
 		platform.answers(dataplatform.LookAtCalendarPath("playoffs"), dataplatform.LookAnswer{Did: "the games of the night", DueAt: soon(23 * time.Hour),
-			Reprice: true, Timed: []dataplatform.Timer{{Object: dataplatform.TimedObjectMorning, Key: morning, DueAt: *soon(2 * time.Hour)}}})
+			Reprice: true, Timed: []dataplatform.Timer{{Object: dataplatform.TimedObjectRankings, Key: morning, DueAt: *soon(2 * time.Hour)}}})
 		platform.answers(dataplatform.ReadTimersPath(), http.StatusNotFound, dataplatform.Timers{Timers: []dataplatform.Timer{
 			{Object: dataplatform.TimedObjectCalendar, Key: "data-quality", DueAt: *soon(-time.Hour)},
 			{Object: dataplatform.TimedObjectCalendar, Key: "playoffs", DueAt: *now()},
@@ -198,7 +214,7 @@ func gameNightsEndToEnd(t *testing.T, platform, engine *fakeBackend) {
 			return dueIn(stateOf(t, backend.CalendarObject, "data-quality")) > 23*time.Hour && dueIn(stateOf(t, backend.CalendarObject, "playoffs")) > 22*time.Hour
 		})
 		waitUntil(t, "the night timed", func() bool { return dueIn(stateOf(t, dataplatform.NightObject, night)) > 50*time.Minute })
-		waitUntil(t, "the morning after timed", func() bool { return dueIn(stateOf(t, MorningObject, morning)) > 110*time.Minute })
+		waitUntil(t, "the morning after timed", func() bool { return dueIn(stateOf(t, RankingsObject, morning)) > 110*time.Minute })
 		waitUntil(t, "the engine run", func() bool { return runs() == before+1 })
 		waitUntil(t, "the list read twice, and let go", func() bool {
 			return len(platform.askedOf(dataplatform.ReadTimersPath())) == 3 && len(stateOf(t, TimersObject, gameNightsKey)) == 0

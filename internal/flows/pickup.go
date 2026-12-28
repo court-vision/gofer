@@ -1,6 +1,6 @@
 // Package flows holds the durable flows that run on Restate (Backboard row
 // restate-flows): a team's (the Pickup, Lane and Ask objects), a game night's
-// (Night, Morning, Calendar and Engine), the outside sources and what follows from
+// (Night, Rankings, Calendar and Engine), the outside sources and what follows from
 // them (Source, NewsReader, LateScratch and Team), a user's settings (Account), and
 // Timers, which sets their timers again from the database.
 //
@@ -29,7 +29,7 @@
 // each live-stats answer; its last final starts the Night's timer (night.go), and
 // from there each look has the data platform do one thing and answers when the next
 // is, whether the pricing engine should price again (engine.go) and which other
-// objects now have a time: the Morning after it (morning.go). What comes round by
+// objects now have a time: the Rankings after it (morning.go). What comes round by
 // the calendar is an object too (calendar.go). So each pipeline is a step that is
 // tried again on its own, nothing has to notice that the one before it is done, and
 // an object's state says what it waits for.
