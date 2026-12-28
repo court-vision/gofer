@@ -557,6 +557,9 @@ served (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
 Deploys: an invocation can outlive a deploy (the write retries for up to six hours), and Restate retries it
 at the same address, so it replays its journal on the new build. A change to the order, names or inputs of
 a handler's steps is a new handler under a new name, with the old one kept until nothing in flight uses it.
+`internal/flows/testdata/journal.txt` lists the steps as they are, and a test fails when the code has others: so a pull
+request that changes that file is the one kind that may not go in at any hour (not from 3 to 7 AM ET, nor in the hour
+before the first tip-off), unless its steps are a new handler's.
 A switch (`SOURCES_IN_FLOWS`, `LEAGUES_IN_FLOWS`) decides which of the times in an answer are sent on, so a `fire` that
 the deploy flipping one stops in the few milliseconds between its answer and its sends no longer matches its journal
 either. Restate then shows it failing with RT0016 again and again: kill it there. A list is asked for again as this

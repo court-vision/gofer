@@ -1,0 +1,314 @@
+Account.Save
+  checkCommand(a.Backend.Token, backend.AccountObject, backend.AccountSaveCommand)
+  restate.Run(restate.WithName("save"))
+  for
+    time(string(due.Object), due.Key, due.DueAt)
+
+Ask.Cancel
+  checkCommand(a.Backend.Token, backend.AskObject, backend.AskCancelCommand)
+  command(a.timer(), "cancel", askDue)
+
+Ask.Fire
+  took()
+  run()
+  next(answer.DueAt, err)
+
+Ask.Look
+  checkCommand(a.Backend.Token, backend.AskObject, backend.AskLookCommand)
+  run()
+  next(answer.DueAt, err)
+
+Ask.Schedule
+  checkCommand(a.Backend.Token, backend.AskObject, backend.AskScheduleCommand)
+  command(a.timer(), "store", askDue)
+
+Ask.run
+  once("run")
+
+Calendar.Fire
+  case
+    stillServed()
+  run()
+  for
+    restate.ObjectSend(TimersObject, list, restoreHandler)
+
+Calendar.Look
+  checkCommand(c.Backend.Token, backend.CalendarObject, backend.CalendarLookCommand)
+  told(why)
+
+Calendar.stillServed
+  restate.Run(restate.WithName("served"))
+  took()
+  restate.ClearAll()
+
+Engine.Fire
+  took()
+  restate.Get(restKey)
+  once("rerun", e.Features.Rerun)
+  if
+    keepPrices(rest)
+  next(nil, unanswered)
+  if
+    restate.Set(restKey, *rest)
+
+Engine.Poke
+  restate.Run(restate.WithName("at"))
+  hold(at)
+
+Engine.keepPrices
+  if
+    restate.Run(restate.WithName("now"))
+  restate.Run(restate.WithName("night_prices"))
+
+Lane.Change
+  checkCommand(l.Backend.Token, backend.LaneObject, backend.LaneChangeCommand)
+  done()
+  command(l.timer(), "change", laneDue)
+
+Lane.Fire
+  took()
+  once("decide")
+  timePickups(answer)
+  next(answer.DueAt, err)
+
+Lane.Start
+  checkCommand(l.Backend.Token, backend.LaneObject, backend.LaneStartCommand)
+  done()
+  command(l.timer(), "start", laneDue)
+
+Lane.done
+  timePickups(answer)
+
+LateScratch.Changed
+  restate.Get(changeKey)
+  restate.Set(changeKey, change)
+  now()
+
+LateScratch.Fire
+  took()
+  restate.Get(changeKey)
+  if
+    arm(nil)
+  once("answer")
+  next(answer.DueAt, unanswered)
+
+League.Open
+  checkCommand(l.DataPlatform.Token, backend.LeagueObject, backend.LeagueOpenCommand)
+  restate.Get(openKey)
+  restate.Get(stoppedKey)
+  restate.Run(restate.WithName("at"))
+  if
+    restate.Set(openKey, said.Until)
+  if
+    hold(now)
+
+Night.Fire
+  took()
+  restate.Get(memoryKey)
+  restate.Get(linesKey)
+  look(dataplatform.Look{Night: memory})
+  next(answer.DueAt, unanswered)
+  if
+    restate.Set(memoryKey, *memory)
+  if
+    restate.Clear(closedKey)
+  if
+    restate.Set(linesKey, *lines)
+  restate.Set(closedKey, true)
+
+Night.State
+  checkCommand(n.DataPlatform.Token, dataplatform.NightObject, dataplatform.NightStateCommand)
+  restate.Get(memoryKey)
+  restate.Get(linesKey)
+  restate.Run(restate.WithName("now"))
+  if
+    restate.Set(linesKey, *said.LinesAt)
+    poke("a final box score of " + restate.Key(ctx))
+  if
+    restate.Set(memoryKey, memory)
+    restate.Clear(stoppedKey)
+    arm(&now)
+
+Pickup.Cancel
+  checkCommand(p.Backend.Token, backend.PickupObject, backend.PickupCancelCommand)
+  restate.Run(append(commandRetry(), restate.WithName("cancel")))
+  if
+    arm(nil)
+
+Pickup.Fire
+  took()
+  once("attempt")
+  next(answer.DueAt, err)
+
+Pickup.Schedule
+  checkCommand(p.Backend.Token, backend.PickupObject, backend.PickupScheduleCommand)
+  restate.Run(append(writeRetry(), restate.WithName("write")))
+  if
+    arm(answer.DueAt)
+
+Serving.follow
+  if
+    poke(object + " " + restate.Key(ctx) + ": " + answer.Did)
+  for
+    time(string(due.Object), due.Key, due.DueAt)
+  for
+    restate.ObjectSend(LateScratchObject, key, changedHandler)
+  for
+    restate.ObjectSend(backend.TeamObject, strconv.Itoa(int(heard.TeamID)), hearHandler)
+
+Serving.time
+  case
+    sendTime(object, key, at)
+
+Source.Tick
+  checkCommand(s.DataPlatform.Token, dataplatform.SourceObject, dataplatform.SourceTickCommand)
+  hold(beat.At)
+
+Team.Fire
+  took()
+  heard()
+  once("look")
+  if
+    restate.Clear(heardKey)
+  next(answer.DueAt, unanswered)
+
+Team.Hear
+  heard()
+  restate.Set(heardKey, backend.LookAtTeam{Verdicts: union(heard.Verdicts, said.Verdicts), News: union(heard.News, said.News)})
+  now()
+
+Team.Look
+  checkCommand(t.Backend.Token, backend.TeamObject, backend.TeamLookCommand)
+  told(why)
+
+Team.heard
+  restate.Get(heardKey)
+
+Timers.Fire
+  took()
+  restate.Get(passesKey)
+  if
+    next(nil, unread)
+  if
+    arm(nil)
+  restate.Clear(missedKey)
+  restate.Set(passesKey, left - 1)
+  in(cmp.Or(t.Again, 5*time.Minute))
+
+Timers.Restore
+  restate.Clear(missedKey)
+  restate.Set(passesKey, 2)
+  in(0)
+
+Timers.gameNights
+  once("timers", t.DataPlatform.ReadTimers)
+  for
+    time(string(due.Object), due.Key, due.DueAt)
+
+Timers.in
+  restate.Run(restate.WithName("at"))
+  arm(&at)
+
+Timers.metricsJobs
+  once("timers", t.Metrics.ReadTimers)
+  for
+    case
+      time(backend.CalendarObject, job, due.DueAt)
+
+Timers.rows
+  once("timers", t.Backend.ReadTimers)
+  for
+    time(string(due.Object), due.Key, due.DueAt)
+
+command
+  restate.Run(restate.WithName(step))
+  if
+    if
+      missed(err)
+  restate.Clear(missedKey)
+  restate.Clear(stoppedKey)
+  arm(next(answer))
+
+looker.fire
+  run()
+
+looker.look
+  restate.Get(dueKey)
+  once("look")
+  follow(l.timer.object, answer)
+
+looker.run
+  took()
+  if
+    restate.Get(markKey)
+  if
+    restate.Get(openKey)
+  look(ask)
+  next(answer.DueAt, unanswered)
+  if
+    restate.Set(markKey, *mark)
+
+once
+  restate.Run(restate.WithName(step))
+
+poke
+  restate.ObjectSend(dataplatform.EngineObject, ingress.EngineKey, dataplatform.EnginePokeCommand)
+
+sendTime
+  restate.ObjectSend(object, key, timeHandler)
+
+timePickups
+  for
+    sendTime(backend.PickupObject, strconv.Itoa(int(p.PickupID)), p.DueAt)
+  for
+    restate.ObjectSend(backend.PickupObject, strconv.Itoa(int(id)), dropHandler)
+
+timer.Drop
+  arm(nil)
+
+timer.Time
+  hold(due.DueAt)
+
+timer.arm
+  restate.Get(timerKey)
+  if
+    restate.CancelInvocation(old)
+  if
+    restate.ClearAll()
+  restate.ObjectSend(t.object, restate.Key(ctx), fireHandler)
+  restate.Set(timerKey, fire.GetInvocationId())
+  restate.Set(dueKey, dueAt.UTC().Format(time.RFC3339))
+
+timer.hold
+  restate.Get(timerKey)
+  restate.Get(dueKey)
+  restate.Run(restate.WithName("now"))
+  restate.Clear(stoppedKey)
+  arm(&dueAt)
+
+timer.missed
+  restate.Get(missedKey)
+  restate.Run(restate.WithName("retry_at"))
+  restate.Set(missedKey, n + 1)
+  arm(&at)
+
+timer.next
+  if
+    restate.Clear(missedKey)
+    arm(dueAt)
+  if
+    restate.Clear(dueKey)
+    restate.Clear(missedKey)
+    restate.Set(stoppedKey, true)
+  missed(err)
+
+timer.now
+  restate.Run(restate.WithName("at"))
+  hold(at)
+
+timer.told
+  now()
+
+timer.took
+  restate.Get(timerKey)
+  restate.Clear(timerKey)
