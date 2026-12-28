@@ -496,7 +496,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Checkin` ([`checkin.go`](internal/flows/checkin.go)) | one of Dime's check-ins (its id) | `run`: the whole check-in, in one step that is asked again when it breaks off | none |
 | `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
 | `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
-| `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of) and `metrics-clean-up` (old points go) | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
+| `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of), `metrics-clean-up` (old points go) and `metrics-silence` (something may no longer run) | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
 | `Engine` ([`engine.go`](internal/flows/engine.go)) | `nba` | `poke` (unsigned), from the clock and the flows | the pricing engine prices again, and the night's new prices are kept |
 | `Source` ([`source.go`](internal/flows/source.go)) | an outside source: `availability`, `news`, `profiles`, `schedule` | `tick`, from the clock: its beat | reads the source, and passes on everything stored since the last answer |
 | `NewsReader` ([`news_reader.go`](internal/flows/news_reader.go)) | `nba` | none: the news source's look sends it its time | a model reads the unread news |
@@ -531,7 +531,7 @@ calls `Timers/rows/restore`: the backend lists every pending pickup, active lane
 time (`/v1/internal/flows/timers`), and each object is sent its own, which it keeps unless it already holds
 one as soon. `Timers/game-nights/restore` does the same with the data platform's list (its route of the same
 path): every night, morning and calendar job that has a time; and `Timers/metrics/restore` with the metrics proxy's
-(`/v1/timers`), its two jobs. All are read again each day once the day has turned,
+(`/v1/timers`), its jobs. All are read again each day once the day has turned,
 by the calendar's `day-turn`, so only where the game nights are served. There, a row stored outside the flows, moved
 by hand, whose word was lost, or lost with Restate's storage is timed again within a day; without the game nights,
 at the next start of the service. Calling `Timers` / `rows` (or `game-nights`, `metrics`) / `restore` in Restate's UI does it at once.
@@ -553,7 +553,7 @@ lists it, the process exits with an error and Railway starts it again.
 | `DATA_PLATFORM_URL` | — | The data platform's private URL (`http://data-platform:8001`): the looks, and where every run is reported. Without it or the next one, the game nights are not served (a warning at startup says so). |
 | `FEATURES_SERVER_ENDPOINT` | — | The features service's private URL (the pricing engine), as the backend has it. |
 | `FEATURES_TOKEN` | — | Its bearer, as the backend has it. |
-| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. With the game nights, the calendar then runs its two jobs. Without them those aren't run, and one without the other is refused at startup. |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. With the game nights, the calendar then runs its jobs. Without them those aren't run, and one without the other is refused at startup. |
 | `SOURCES_IN_FLOWS` | `false` | `true`: `Source`, `NewsReader`, `LateScratch` and `Team` are served, and the calendar's `pre-game`. Needs the game nights (the service doesn't start otherwise). |
 | `LEAGUES_IN_FLOWS` | `false` | `true`: `League` is served (see **The leagues**). Needs the game nights (the service doesn't start otherwise). |
 | `RESTATE_ADMIN_URL` | — | Restate's admin API (`http://${{restate.RAILWAY_PRIVATE_DOMAIN}}:9070`). Unset: no registration. |
@@ -592,7 +592,7 @@ An operator who cancels a running `fire` in Restate's UI stops that object's onl
 shows `stopped: true` and no `due_at`, and the rows stay as they are in the backend. A cancel or any other
 command from the desk still works on it. Its timer comes back when `Timers/rows/restore` is called
 (`Timers/game-nights/restore` for a night, a morning, a job of the calendar or a league, `Timers/metrics/restore`
-for the metrics proxy's two), which
+for the metrics proxy's jobs), which
 the next deploy of this service does by itself, and so does the next turn of the day where the game nights are
 served (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
 
@@ -609,8 +609,8 @@ A switch (`SOURCES_IN_FLOWS`, `LEAGUES_IN_FLOWS`) decides which of the times in 
 the deploy flipping one stops in the few milliseconds between its answer and its sends no longer matches its journal
 either. Restate then shows it failing with RT0016 again and again: kill it there. A list is asked for again as this
 service starts; for any other object, call `restore` as above.
-To go back to a build from before the metrics proxy's two jobs, first kill the waiting `fire` of `Calendar/metrics-morning` and
-of `Calendar/metrics-clean-up`: that build would ask the data platform for them, which refuses, again and again.
+To go back to a build from before one of the metrics proxy's jobs, first kill its waiting `fire`, such as that of
+`Calendar/metrics-silence`: that build would ask the data platform for them, which refuses, again and again.
 
 The messages: what a command and a step take and answer, the outcomes, and the names and routes both
 services use are the backend's contract, and the data platform's for the game nights. Their own models are the

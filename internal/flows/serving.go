@@ -18,7 +18,7 @@ type Serving struct {
 	GameNights bool // Night, Morning, Calendar and Engine
 	Sources    bool // Source, NewsReader, LateScratch, Team, and the calendar's pre-game
 	Leagues    bool // League
-	Metrics    bool // the calendar's two jobs of the metrics proxy
+	Metrics    bool // the calendar's three jobs of the metrics proxy
 }
 
 // takes says whether the object is served here, and whether this build has it at all.
@@ -32,7 +32,7 @@ func (s Serving) takes(object, key string) (served, known bool) {
 		switch key {
 		case preGameJob:
 			return s.GameNights && s.Sources, true
-		case warningsJob, cleanUpJob:
+		case warningsJob, cleanUpJob, silenceJob:
 			return s.GameNights && s.Metrics, true
 		}
 		return s.GameNights, true

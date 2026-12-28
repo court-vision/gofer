@@ -123,6 +123,7 @@ func TestATimeGoesToWhatIsServed(t *testing.T) {
 		{"Calendar", "pre-game", []Serving{sources, all}, false},
 		{"Calendar", "metrics-morning", []Serving{measured}, false},
 		{"Calendar", "metrics-clean-up", []Serving{measured}, false},
+		{"Calendar", "metrics-silence", []Serving{measured}, false},
 		{"Source", "availability", []Serving{sources, all}, false},
 		{"NewsReader", "nba", []Serving{sources, all}, false},
 		{"Team", "21", []Serving{sources, all}, false},

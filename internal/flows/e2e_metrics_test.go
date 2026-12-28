@@ -27,14 +27,16 @@ func jobDone(did string, in time.Duration) bare {
 	return bare(raw)
 }
 
-// The metrics proxy's two jobs get their times from its own list, and run like any job of the calendar.
+// The metrics proxy's jobs get their times from its own list, and run like any job of the calendar.
 func metricsEndToEnd(t *testing.T, proxy, platform *fakeBackend) {
-	cleanUp, morning := metrics.RunJobPath(cleanUpJob), metrics.RunJobPath(warningsJob)
+	cleanUp, morning, silence := metrics.RunJobPath(cleanUpJob), metrics.RunJobPath(warningsJob), metrics.RunJobPath(silenceJob)
 	proxy.answers(cleanUp, http.StatusBadGateway, jobDone("1 day gone", 24*time.Hour))
 	proxy.answers(morning, jobDone("nothing to send", 24*time.Hour))
+	proxy.answers(silence, jobDone("nothing has gone silent", 26*time.Hour))
 	proxy.answers(metrics.ReadTimersPath(), http.StatusServiceUnavailable, metricsTimers(
 		metrics.Timer{Job: metrics.JobMetricsCleanUp, DueAt: time.Now().UTC()},
 		metrics.Timer{Job: metrics.JobMetricsMorning, DueAt: *soon(time.Hour)},
+		metrics.Timer{Job: metrics.JobMetricsSilence, DueAt: time.Now().UTC()},
 		metrics.Timer{Job: "not-its-own", DueAt: *soon(time.Hour)}), metricsTimers())
 	if !AskToRestore(t.Context(), ingress.New(ingressAt, testToken), []string{metricsKey}, zerolog.Nop()) {
 		t.Fatal("restore was refused")
@@ -44,11 +46,12 @@ func metricsEndToEnd(t *testing.T, proxy, platform *fakeBackend) {
 		return len(proxy.askedOf(cleanUp)) == 2 && held(cleanUpJob) > 23*time.Hour
 	})
 	waitUntil(t, "the morning's email timed", func() bool { return held(warningsJob) > 50*time.Minute })
+	waitUntil(t, "the look for silence timed for when it said", func() bool { return held(silenceJob) > 25*time.Hour })
 	waitUntil(t, "the list read twice, and let go", func() bool {
 		return len(proxy.askedOf(metrics.ReadTimersPath())) == 3 && len(stateOf(t, TimersObject, metricsKey)) == 0
 	})
 	if s := stateOf(t, backend.CalendarObject, "not-its-own"); len(s) != 0 {
-		t.Fatalf("the proxy timed a job that isn't one of its two: %v", s)
+		t.Fatalf("the proxy timed a job that isn't one of its own: %v", s)
 	}
 	if sent := len(proxy.askedOf(morning)); sent != 0 {
 		t.Fatalf("the morning's email was asked for %d times before its hour", sent)
