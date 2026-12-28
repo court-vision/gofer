@@ -40,7 +40,7 @@ func (c Checkin) Run(ctx restate.ObjectContext, cmd backend.RunCheckin) (backend
 	if err := checkCommand(ctx, c.Backend.Token, backend.CheckinObject, backend.CheckinRunCommand); err != nil {
 		return backend.CheckinAnswer{}, err
 	}
-	id := restate.Key(ctx)
+	id, start := restate.Key(ctx), time.Now()
 	answer, err := restate.Run(ctx, func(rc restate.RunContext) (backend.CheckinAnswer, error) {
 		return c.Backend.RunCheckin(rc, id, cmd)
 	}, restate.WithInitialRetryInterval(time.Second), restate.WithRetryIntervalFactor(2),
@@ -48,6 +48,7 @@ func (c Checkin) Run(ctx restate.ObjectContext, cmd backend.RunCheckin) (backend
 	if err != nil {
 		if !cancelled(err) {
 			ctx.Log().Error("a check-in wasn't run to its end", "key", id, "error", err.Error())
+			c.Backend.CheckinGivenUp(start, err)
 		}
 		return answer, err
 	}

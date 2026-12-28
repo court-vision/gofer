@@ -666,7 +666,8 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
   clock's are: `post-game` (Night), `daily-rankings` (Morning), a calendar job's own name, `engine-rerun`,
   `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks` and `dime-checkins` (each check-in's
   run, and the looks that start them). Each call is a run, so one
-  night is several of `post-game`. `success` means that the look was answered; a pipeline that failed inside it
+  night is several of `post-game`. A check-in's run is the exception: one run, with how it ended, however often the
+  backend was asked. `success` means that the look was answered; a pipeline that failed inside it
   is the data platform's to alert on.
 - **A check-in** is started by a look at its team (`Team`, `Ask`, or the person), which claims it in the backend and
   hands it over. The run takes a minute or so, 6 at most. When the backend stops in the middle of it, it is asked again

@@ -129,7 +129,7 @@ func TestEndToEnd(t *testing.T) {
 			"Pickup":      func(t *testing.T) { pickupEndToEnd(t, fake) },
 			"Lane":        func(t *testing.T) { laneEndToEnd(t, fake) },
 			"Ask":         func(t *testing.T) { askEndToEnd(t, fake) },
-			"Checkin":     func(t *testing.T) { checkinEndToEnd(t, fake) },
+			"Checkin":     func(t *testing.T) { checkinEndToEnd(t, fake, platform) },
 			"Timers":      func(t *testing.T) { timersEndToEnd(t, fake) },
 			"game nights": func(t *testing.T) { gameNightsEndToEnd(t, platform, engine) },
 			"Source":      func(t *testing.T) { sourceEndToEnd(t, platform) },

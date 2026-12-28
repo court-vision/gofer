@@ -236,6 +236,50 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	}
 }
 
+// A check-in is one run however often the backend is asked: three calls in a row that fail are
+// an alert, and a backend that takes some seconds to come back fails more than that.
+func TestACheckinIsReportedOnceWithHowItEnded(t *testing.T) {
+	platform := newFakeBackend("tok")
+	srv := httptest.NewServer(platform)
+	defer srv.Close()
+	services := Connect(Config{BackendURL: srv.URL, Token: "tok", DataPlatformURL: srv.URL, FeaturesURL: srv.URL, FeaturesToken: "tok"}, zerolog.Nop())
+	platform.answers(jobRuns, struct{}{})
+	path := backend.RunCheckinPath("31")
+	platform.answers(path, http.StatusBadGateway, http.StatusNotFound, cutOff(`{"data":`), backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone},
+		http.StatusUnprocessableEntity)
+	run := func() error {
+		_, err := services.Backend.RunCheckin(t.Context(), "31", backend.RunCheckin{})
+		return err
+	}
+	for _, missed := range []string{"down", "a build from before the route", "cut off"} {
+		if err := run(); err == nil || restate.IsTerminalError(err) {
+			t.Fatalf("%s = %v, want an error that is tried again", missed, err)
+		}
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the run reported", func() bool { return len(platform.askedOf(jobRuns)) == 1 })
+	if got := reported(t, platform)["dime-checkins"]; got != "success 200" {
+		t.Fatalf("reported %q", got)
+	}
+
+	refused := run()
+	if !restate.IsTerminalError(refused) {
+		t.Fatalf("a refusal = %v", refused)
+	}
+	for i, end := range []struct {
+		err  error
+		want string
+	}{{refused, "failure 422"}, {restate.TerminalErrorf("asked for 20 minutes: 502"), "failure 0"}} {
+		services.Backend.CheckinGivenUp(time.Now(), end.err)
+		waitUntil(t, "the end reported", func() bool { return len(platform.askedOf(jobRuns)) == i+2 })
+		if got := reported(t, platform)["dime-checkins"]; got != end.want {
+			t.Fatalf("reported %q, want %q", got, end.want)
+		}
+	}
+}
+
 // An answer that can't be read is a run that failed: tried again by the flow, and
 // reported as one, or a job that never gets an answer would look well.
 func TestAnAnswerThatCantBeReadIsAFailedRun(t *testing.T) {

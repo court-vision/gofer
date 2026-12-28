@@ -163,21 +163,22 @@ func askEndToEnd(t *testing.T, fake *fakeBackend) {
 	waitUntil(t, "the asks left timed", func() bool { return state()["timer"] != "" })
 }
 
-func checkinEndToEnd(t *testing.T, fake *fakeBackend) {
+func checkinEndToEnd(t *testing.T, fake, platform *fakeBackend) {
 	key, _ := teamID()
 	path := backend.RunCheckinPath(key)
 	budget := backend.SpendID(9)
 	cmd := backend.RunCheckin{ReservationID: &budget}
 	raw, _ := json.Marshal(cmd)
 
-	// The backend dies in the middle of it, isn't back yet at the next call, and then runs it to its end
-	fake.answers(path, cutOff(`{"data":`), http.StatusBadGateway, backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone})
+	// The backend dies in the middle of it, isn't back yet at the next call, answers from a build that doesn't know
+	// the route, and then runs it to its end
+	fake.answers(path, cutOff(`{"data":`), http.StatusBadGateway, http.StatusNotFound, backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone})
 	got := callOn[backend.CheckinAnswer](t, backend.CheckinObject, key, backend.CheckinRunCommand, cmd, "checkin-"+key)
 	if got.Outcome != backend.CheckinOutcomeDone {
 		t.Fatalf("run = %+v", got)
 	}
 	asked := fake.askedOf(path)
-	if len(asked) != 3 || asked[0] != asked[2] || !strings.Contains(asked[2], `"reservation_id":9`) {
+	if len(asked) != 4 || asked[0] != asked[3] || !strings.Contains(asked[3], `"reservation_id":9`) {
 		t.Fatalf("the backend was asked %q", asked)
 	}
 
@@ -190,7 +191,7 @@ func checkinEndToEnd(t *testing.T, fake *fakeBackend) {
 	if status, _ := sendTo(t, backend.CheckinObject, key, backend.CheckinRunCommand, raw, "", "not signed"); status != http.StatusUnauthorized {
 		t.Fatalf("without a signature = %d", status)
 	}
-	if n := len(fake.askedOf(path)); n != 3 {
+	if n := len(fake.askedOf(path)); n != 4 {
 		t.Fatalf("the backend was asked %d times", n)
 	}
 
@@ -201,6 +202,20 @@ func checkinEndToEnd(t *testing.T, fake *fakeBackend) {
 		ingress.SignCommand(testToken, backend.CheckinObject, refused, backend.CheckinRunCommand, raw))
 	if n := len(fake.askedOf(backend.RunCheckinPath(refused))); status != http.StatusUnprocessableEntity || n != 1 {
 		t.Fatalf("a refusal = %d after %d calls", status, n)
+	}
+
+	// Only the refused one is a run that failed: the other was run to its end
+	failures := func(path string) (n int) {
+		for _, body := range platform.askedOf(jobRuns) {
+			if strings.Contains(body, `"dime-checkins"`) && strings.Contains(body, `"failure"`) && strings.Contains(body, path+":") {
+				n++
+			}
+		}
+		return n
+	}
+	waitUntil(t, "the refusal reported", func() bool { return failures(backend.RunCheckinPath(refused)) == 1 })
+	if n := failures(path); n != 0 {
+		t.Fatalf("%d failed runs reported of a check-in that was run to its end", n)
 	}
 }
 
