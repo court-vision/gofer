@@ -70,8 +70,8 @@ func newFollowed(t *testing.T, s *services) *FollowedTask {
 }
 
 const (
-	published = `{"refreshed":{"outcome":"rerun","players":12}}`
-	unchanged = `{"refreshed":{"outcome":"unchanged"}}`
+	published = `{"new_prices":true}`
+	unchanged = `{"new_prices":false}`
 	kept      = `{"status":"success","data":{"kept":3,"rest_until":null}}`
 )
 
