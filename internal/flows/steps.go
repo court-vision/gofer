@@ -29,6 +29,8 @@ const (
 	metricsTimeout = 90 * time.Second // a job of the metrics proxy: an email it may wait for, or old points dropped
 
 	nightTimeout    = 10 * time.Minute // a look at a night runs one post-game pipeline
+	readTimeout     = time.Minute      // what a night has to run, which may ask the NBA's scoreboard whether it is over
+	planTimeout     = 30 * time.Minute // one pipeline of a plan: the longest, a refit of the model, may take 20 minutes
 	calendarTimeout = 10 * time.Minute // a look at a job of the calendar runs it
 	morningTimeout  = 17 * time.Minute // a look at a morning runs one of its steps: the analyst's may take 15 minutes
 	pricesTimeout   = 10 * time.Second // keeping the night's prices: the engine's next rerun waits for it

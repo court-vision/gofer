@@ -86,6 +86,10 @@ func TestEndToEnd(t *testing.T) {
 
 	reports := reporter.New(zerolog.Nop())
 	steps, retry := NewBackend(stub.URL, testToken, reports), Retry{First: time.Second, Max: 2 * time.Second}
+	plans := newFakePlans()
+	plansStub := httptest.NewServer(plans)
+	defer plansStub.Close()
+	planned := NewDataPlatform(plansStub.URL, testToken, reports)
 	looks, features := NewDataPlatform(platformStub.URL, testToken, reports), NewFeatures(engineStub.URL, "features-token", reports)
 	measured := NewMetrics(proxyStub.URL, "metrics-token", reports)
 	handler, err := server.NewRestate().
@@ -104,6 +108,10 @@ func TestEndToEnd(t *testing.T) {
 		Bind(LateScratch{Backend: steps, Retry: retry}.Definition()).
 		Bind(Team{Backend: steps, Retry: retry}.Definition()).
 		Bind(League{DataPlatform: looks, Retry: retry}.Definition()).
+		Bind(Plan{DataPlatform: planned, Waits: quickWaits}.Definition()).
+		Bind(Pipeline{DataPlatform: planned, Waits: quickWaits}.Definition()).
+		Bind(Queue{DataPlatform: planned}.Definition()).
+		Bind(giver()).
 		WithIdentityV1(identity).Handler()
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +145,15 @@ func TestEndToEnd(t *testing.T) {
 
 	// It has every list read, which the others count
 	t.Run("the timers are read back once a day has turned", func(t *testing.T) { dayTurnEndToEnd(t, platform, fake, proxy) })
+
+	t.Run("Plan", func(t *testing.T) {
+		plansEndToEnd(t, plans, func(down time.Duration) {
+			srv.Close()
+			time.Sleep(down)
+			srv = HTTPServer(flowsAddr, handler)
+			go func() { _ = srv.ListenAndServe() }()
+		})
+	})
 
 	t.Run("a timer that comes due while this service is down fires once it is back", func(t *testing.T) {
 		id := newID()
@@ -333,6 +350,7 @@ func pickupEndToEnd(t *testing.T, fake *fakeBackend) {
 		for object, handlers := range map[string][]string{backend.PickupObject: {fireHandler, timeHandler, dropHandler},
 			backend.LaneObject: {fireHandler, timeHandler}, backend.AskObject: {fireHandler, timeHandler}, TimersObject: {fireHandler},
 			dataplatform.NightObject: {fireHandler, timeHandler}, MorningObject: {fireHandler, timeHandler},
+			PlanObject: {fireHandler, timeHandler}, PipelineObject: {runHandler}, QueueObject: {runHandler},
 			backend.CalendarObject: {fireHandler, timeHandler}, dataplatform.EngineObject: {fireHandler},
 			dataplatform.SourceObject: {fireHandler, timeHandler}, NewsReaderObject: {fireHandler, timeHandler},
 			LateScratchObject: {changedHandler, fireHandler}, backend.TeamObject: {hearHandler, fireHandler, timeHandler},

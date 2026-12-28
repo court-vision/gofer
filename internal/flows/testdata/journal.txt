@@ -153,6 +153,55 @@ Pickup.Schedule
   if
     timer.arm(answer.DueAt)
 
+Pipeline.Run
+  Pipeline.see(ask)
+  restate.ClearAll()
+
+Pipeline.see
+  for
+    restate.Sleep(until(next))
+    restate.Object(QueueObject, parts[0], runHandler).Request(errand)
+    follow(PipelineObject, dataplatform.LookAnswer{Did: answer.Said, Reprice: answer.Reprice, Timed: answer.Timed})
+    clock()
+    restate.Set(lastKey, Ended{Outcome: answer.Outcome, Said: short(answer.Said), Next: &next})
+
+Plan.Fire
+  timer.took()
+  once("read")
+  if
+    timer.next(nil, unanswered)
+  if
+    clock()
+    if
+      timer.next(nil, err)
+    timer.next(cmp.Or(read.Until, &later), nil)
+  if
+    timer.next(nil, nil)
+  restate.Clear(missedKey)
+  restate.Clear(dueKey)
+  Plan.see(*read.Plan)
+  if
+    timer.next(nil, err)
+  restate.Set(closedKey, true)
+  restate.Run(restate.WithName("report"))
+
+Plan.Time
+  restate.Get(closedKey)
+  timer.Time(due)
+
+Plan.see
+  restate.Object(PipelineObject, restate.Key(ctx) + "/" + step.Pipeline, runHandler).RequestFuture(Errand{Step: step, ClosesAt: plan.ClosesAt})
+  for
+    if
+      restate.After(until(*step.WithoutThemAt))
+  for
+    restate.Set(pipelinesKey, came)
+    restate.WaitFirst(futures)
+    under[i].call.Response()
+
+Queue.Run
+  once("run")
+
 Source.Tick
   checkCommand(s.DataPlatform.Token, dataplatform.SourceObject, dataplatform.SourceTickCommand)
   timer.hold(beat.At)
@@ -218,6 +267,9 @@ Timers.rows
   once("timers", t.Backend.ReadTimers)
   for
     giveTime(string(due.Object), due.Key, due.DueAt)
+
+clock
+  restate.Run(restate.WithName("now"))
 
 command
   restate.Run(restate.WithName(step))
@@ -343,6 +395,10 @@ timer.took
   MorningObject, timeHandler: timer.Time
   NewsReaderObject, fireHandler: looker.fire
   NewsReaderObject, timeHandler: timer.Time
+  PipelineObject, runHandler: Pipeline.Run
+  PlanObject, fireHandler: Plan.Fire
+  PlanObject, timeHandler: Plan.Time
+  QueueObject, runHandler: Queue.Run
   TimersObject, fireHandler: Timers.Fire
   TimersObject, restoreHandler: Timers.Restore
   backend.AccountObject, backend.AccountSaveCommand: Account.Save
@@ -385,6 +441,9 @@ timer.took
   LateScratchObject = "LateScratch"
   MorningObject = "Morning"
   NewsReaderObject = "NewsReader"
+  PipelineObject = "Pipeline"
+  PlanObject = "Plan"
+  QueueObject = "Queue"
   TimersObject = "Timers"
   backend.AccountObject = "Account"
   backend.AccountSaveCommand = "save"
@@ -422,14 +481,17 @@ timer.took
   hearHandler = "hear"
   heardKey = "heard"
   ingress.EngineKey = "nba"
+  lastKey = "last"
   linesKey = "lines_at"
   markKey = "mark"
   memoryKey = "memory"
   missedKey = "missed"
   openKey = "open_until"
   passesKey = "passes"
+  pipelinesKey = "pipelines"
   restKey = "rest_until"
   restoreHandler = "restore"
+  runHandler = "run"
   stoppedKey = "stopped"
   time.Minute = 60000000000
   time.RFC3339 = "2006-01-02T15:04:05Z07:00"
