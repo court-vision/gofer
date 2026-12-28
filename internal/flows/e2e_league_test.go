@@ -76,8 +76,41 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	}
 	waitUntil(t, "nothing held", func() bool { return len(looks()) == 1 && len(state()) == 0 })
 
+	// A page that waits is answered by a look of its own, now, in place of the one held. It is the word that
+	// the league is open as well, and the mark goes on
+	key = newID()
+	path = dataplatform.LookAtLeaguePath(key)
+	refresh := func(asked, until time.Time) backend.Told {
+		return callOn[backend.Told](t, backend.LeagueObject, key, backend.LeagueRefreshCommand,
+			backend.RefreshLeague{AskedAt: asked, Until: until}, "")
+	}
+	platform.answers(path, dataplatform.LookAnswer{Did: "version 1", DueAt: soon(time.Hour), Mark: text("m1")},
+		dataplatform.LookAnswer{Did: "version 2; the periods ahead are next", DueAt: soon(0)},
+		dataplatform.LookAnswer{Did: "nothing has changed", DueAt: soon(time.Hour), Mark: text("m2")}, http.StatusBadGateway)
+	open(time.Now().Add(-time.Second))
+	waitUntil(t, "timed for an hour from now", func() bool { return dueIn(state()) > 50*time.Minute })
+	asked := time.Now().UTC().Truncate(time.Millisecond)
+	if told := refresh(asked, longer); told.DueAt == nil || len(looks()) < 2 {
+		t.Fatalf("told = %+v after %d looks", told, len(looks()))
+	}
+	waitUntil(t, "the look it left, and an hour's wait", func() bool { s := state(); return s["mark"] == `"m2"` && dueIn(s) > 50*time.Minute })
+	got = looks()
+	if len(got) != 3 || !got[1].AskedAt.Equal(asked) || !got[1].OpenUntil.Equal(longer) || *got[1].Mark != "m1" ||
+		got[2].AskedAt != nil || !got[2].OpenUntil.Equal(longer) || *got[2].Mark != "m1" {
+		t.Fatalf("looked with %+v", got)
+	}
+	// One that isn't answered is an answer all the same: the page reads for itself, and the look is timed again
+	if told := refresh(time.Now(), until); told.DueAt != nil {
+		t.Fatalf("told = %+v", told)
+	}
+	if s := state(); s["missed"] != "1" || s["mark"] != `"m2"` || dueIn(s) > time.Minute {
+		t.Fatalf("held = %+v", s)
+	}
+
 	raw, _ := json.Marshal(backend.OpenLeague{Until: until})
-	if status, out := sendTo(t, backend.LeagueObject, key, backend.LeagueOpenCommand, raw, "", ""); status != http.StatusUnauthorized {
-		t.Fatalf("unsigned: %d %s", status, out)
+	for _, command := range backend.LeagueCommands {
+		if status, out := sendTo(t, backend.LeagueObject, key, command, raw, "", ""); status != http.StatusUnauthorized {
+			t.Fatalf("unsigned %s: %d %s", command, status, out)
+		}
 	}
 }
