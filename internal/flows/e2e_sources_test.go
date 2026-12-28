@@ -19,6 +19,7 @@ import (
 
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
+	"github.com/court-vision/typestry/go/metrics"
 )
 
 const preGameJob = "pre-game" // a job of the calendar
@@ -345,10 +346,12 @@ func accountEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 	})
 }
 
-func dayTurnEndToEnd(t *testing.T, platform, fake *fakeBackend) {
+func dayTurnEndToEnd(t *testing.T, platform, fake, proxy *fakeBackend) {
 	key, _ := teamID()
 	rows := func() int { return len(fake.askedOf(backend.ReadTimersPath())) }
 	nights := func() int { return len(platform.askedOf(dataplatform.ReadTimersPath())) }
+	measured := func() int { return len(proxy.askedOf(metrics.ReadTimersPath())) }
+	proxy.answers(metrics.ReadTimersPath(), metricsTimers())
 	platform.answers(dataplatform.LookAtCalendarPath(dayTurnJob), http.StatusBadGateway,
 		dataplatform.LookAnswer{Did: "the day turned", DueAt: soon(24 * time.Hour)})
 	league := newID()
@@ -357,14 +360,14 @@ func dayTurnEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 		{Object: dataplatform.TimedObjectLeague, Key: league, DueAt: time.Now().UTC()}}}, dataplatform.Timers{Timers: []dataplatform.Timer{}})
 	fake.answers(backend.ReadTimersPath(), backend.Timers{Timers: []backend.Timer{{Object: backend.TimedObjectTeam, Key: key, DueAt: *soon(time.Hour)}}})
 	callOn[backend.Told](t, backend.CalendarObject, dayTurnJob, backend.CalendarLookCommand, backend.Look{Why: "a test"}, "")
-	waitUntil(t, "both lists read, twice each", func() bool { return rows() == 2 && nights() == 2 })
+	waitUntil(t, "every list read, twice each", func() bool { return rows() == 2 && nights() == 2 && measured() == 2 })
 	waitUntil(t, "a team whose word was lost timed", func() bool { return dueIn(stateOf(t, backend.TeamObject, key)) > 50*time.Minute })
 	waitUntil(t, "a league nobody has opened looked at", func() bool { return dueIn(stateOf(t, backend.LeagueObject, league)) > 50*time.Minute })
 	if looks := bodies[dataplatform.Look](t, platform, dataplatform.LookAtLeaguePath(league)); len(looks) != 1 || looks[0].OpenUntil != nil {
 		t.Fatalf("looked with %+v", looks)
 	}
 	time.Sleep(time.Second)
-	if rows() != 2 || nights() != 2 { // and not for the look that failed
-		t.Fatalf("read %d and %d times", rows(), nights())
+	if rows() != 2 || nights() != 2 || measured() != 2 { // and not for the look that failed
+		t.Fatalf("read %d, %d and %d times", rows(), nights(), measured())
 	}
 }

@@ -9,7 +9,8 @@ import (
 // unset).
 func env(changes map[string]string) func(string) string {
 	set := map[string]string{"BACKEND_INTERNAL_URL": "http://b:1", "PIPELINE_API_TOKEN": "t", "DATA_PLATFORM_URL": "http://data-platform:8001",
-		"FEATURES_SERVER_ENDPOINT": "http://features:8080", "FEATURES_TOKEN": "f", "RESTATE_IDENTITY_KEYS": "off"}
+		"FEATURES_SERVER_ENDPOINT": "http://features:8080", "FEATURES_TOKEN": "f", "METRICS_URL": "http://moxie:8085", "METRICS_TOKEN": "m",
+		"RESTATE_IDENTITY_KEYS": "off"}
 	maps.Copy(set, changes)
 	return func(k string) string { return set[k] }
 }
@@ -22,7 +23,7 @@ func TestConfigDefaultsAndRailwaysAddress(t *testing.T) {
 	}
 	if cfg.Port != "9080" || cfg.SelfURL != "http://flows.railway.internal:9080" || cfg.AdminURL != "" || !cfg.LogJSON ||
 		cfg.BackendURL != "http://b:1" || cfg.DataPlatformURL != "http://data-platform:8001" || cfg.FeaturesURL != "http://features:8080" ||
-		cfg.Token != "t" || cfg.FeaturesToken != "f" {
+		cfg.Token != "t" || cfg.FeaturesToken != "f" || cfg.MetricsURL != "http://moxie:8085" || cfg.MetricsToken != "m" {
 		t.Fatalf("%+v", cfg)
 	}
 	cfg, _ = LoadConfig(env(map[string]string{"PORT": "7000", "RAILWAY_PRIVATE_DOMAIN": "flows.railway.internal", "FLOWS_SELF_URL": "http://127.0.0.1:7000"}))
@@ -33,12 +34,13 @@ func TestConfigDefaultsAndRailwaysAddress(t *testing.T) {
 
 // Without any one of the services its steps call, this one would leave work to nobody.
 func TestConfigNeedsEveryServiceItCalls(t *testing.T) {
-	for _, name := range []string{"BACKEND_INTERNAL_URL", "PIPELINE_API_TOKEN", "DATA_PLATFORM_URL", "FEATURES_SERVER_ENDPOINT", "FEATURES_TOKEN"} {
+	for _, name := range []string{"BACKEND_INTERNAL_URL", "PIPELINE_API_TOKEN", "DATA_PLATFORM_URL", "FEATURES_SERVER_ENDPOINT", "FEATURES_TOKEN",
+		"METRICS_URL", "METRICS_TOKEN"} {
 		if _, err := LoadConfig(env(map[string]string{name: ""})); err == nil {
 			t.Errorf("accepted without %s", name)
 		}
 	}
-	for _, name := range []string{"BACKEND_INTERNAL_URL", "DATA_PLATFORM_URL", "FEATURES_SERVER_ENDPOINT", "RESTATE_ADMIN_URL"} {
+	for _, name := range []string{"BACKEND_INTERNAL_URL", "DATA_PLATFORM_URL", "FEATURES_SERVER_ENDPOINT", "METRICS_URL", "RESTATE_ADMIN_URL"} {
 		if _, err := LoadConfig(env(map[string]string{name: "host:8080"})); err == nil {
 			t.Errorf("%s without a scheme accepted", name)
 		}

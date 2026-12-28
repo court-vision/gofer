@@ -45,6 +45,7 @@ type Services struct {
 	Backend      *Backend
 	DataPlatform *DataPlatform
 	Features     *Features
+	Metrics      *Metrics
 	Leagues      bool // LEAGUES_IN_FLOWS: our copy of each fantasy league is kept
 }
 
@@ -62,6 +63,7 @@ func Connect(cfg Config, log zerolog.Logger) Services {
 		Backend:      NewBackend(cfg.BackendURL, cfg.Token, reports),
 		DataPlatform: NewDataPlatform(cfg.DataPlatformURL, cfg.Token, reports),
 		Features:     NewFeatures(cfg.FeaturesURL, cfg.FeaturesToken, reports),
+		Metrics:      NewMetrics(cfg.MetricsURL, cfg.MetricsToken, reports),
 		Leagues:      cfg.Leagues,
 	}
 }
@@ -75,13 +77,13 @@ func (s Services) Objects() []restate.ServiceDefinition {
 		Account{Backend: s.Backend}.Definition(),
 		Team{Backend: s.Backend}.Definition(),
 		LateScratch{Backend: s.Backend}.Definition(),
-		Calendar{DataPlatform: s.DataPlatform, Backend: s.Backend}.Definition(),
+		Calendar{DataPlatform: s.DataPlatform, Backend: s.Backend, Metrics: s.Metrics}.Definition(),
 		Night{DataPlatform: s.DataPlatform}.Definition(),
 		Morning{DataPlatform: s.DataPlatform}.Definition(),
 		Engine{Features: s.Features, DataPlatform: s.DataPlatform}.Definition(),
 		Source{DataPlatform: s.DataPlatform}.Definition(),
 		NewsReader{DataPlatform: s.DataPlatform}.Definition(),
-		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Leagues: s.Leagues}.Definition(),
+		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Metrics: s.Metrics, Leagues: s.Leagues}.Definition(),
 	}
 	if s.Leagues {
 		objects = append(objects, League{DataPlatform: s.DataPlatform}.Definition())

@@ -7,6 +7,7 @@ import (
 
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
+	"github.com/court-vision/typestry/go/metrics"
 	restate "github.com/restatedev/sdk-go"
 )
 
@@ -21,7 +22,9 @@ import (
 // next team's daily actions or lineup alert falls due. One is the backend's,
 // question-retention, which redacts its questions' old texts. A job added to the data
 // platform's needs nothing here: its first time comes with the timers read at
-// startup (timers.go).
+// startup (timers.go). Two are the metrics proxy's (the repo moxie): metrics-morning, its
+// one email with the warnings nobody has heard of yet, and metrics-clean-up, which lets go
+// of the points of days too long ago.
 //
 // look is the backend's word that something a job rests on has changed (a team was
 // added, which pre-game doesn't know yet), so it looks now.
@@ -32,12 +35,17 @@ import (
 type Calendar struct {
 	DataPlatform *DataPlatform
 	Backend      *Backend
+	Metrics      *Metrics
 	Retry        Retry // after a look that wasn't answered
 }
 
 const (
 	dayTurnJob   = "day-turn"
 	retentionJob = "question-retention" // the backend's
+
+	// The metrics proxy's
+	warningsJob = string(metrics.JobMetricsMorning)
+	cleanUpJob  = string(metrics.JobMetricsCleanUp)
 )
 
 // CalendarHandlers is every handler the object serves.
@@ -79,12 +87,19 @@ func (c Calendar) Fire(ctx restate.ObjectContext, _ restate.Void) (restate.Void,
 
 // run calls the service whose job it is.
 func (c Calendar) run(ctx context.Context, job string, look dataplatform.Look) (dataplatform.LookAnswer, error) {
-	if job != retentionJob {
-		return c.DataPlatform.LookAtCalendar(ctx, job, look)
+	switch job {
+	case retentionJob:
+		swept, err := c.Backend.RedactOldQuestions(ctx)
+		if err != nil {
+			return dataplatform.LookAnswer{}, err
+		}
+		return dataplatform.LookAnswer{Did: fmt.Sprintf("%d old questions redacted", swept.Redacted), DueAt: &swept.DueAt}, nil
+	case warningsJob, cleanUpJob:
+		done, err := c.Metrics.RunJob(ctx, job)
+		if err != nil {
+			return dataplatform.LookAnswer{}, err
+		}
+		return dataplatform.LookAnswer{Did: done.Did, DueAt: &done.DueAt}, nil
 	}
-	swept, err := c.Backend.RedactOldQuestions(ctx)
-	if err != nil {
-		return dataplatform.LookAnswer{}, err
-	}
-	return dataplatform.LookAnswer{Did: fmt.Sprintf("%d old questions redacted", swept.Redacted), DueAt: &swept.DueAt}, nil
+	return c.DataPlatform.LookAtCalendar(ctx, job, look)
 }

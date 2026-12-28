@@ -8,6 +8,7 @@ import (
 
 	"gofer/internal/ingress"
 
+	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/rs/zerolog"
@@ -19,9 +20,9 @@ import (
 // sent its time, which it keeps unless it already holds one as soon (timer.Time).
 // There is a list for each: the backend's under the key rows (pickups, lanes, asks and
 // its job of the calendar), the data platform's under game-nights (nights, mornings
-// and the calendar).
+// and the calendar), and the metrics proxy's under metrics (its two jobs of the calendar).
 //
-// The service asks for it each time it starts, and the calendar, where it is served, once
+// The service asks for it each time it starts, and the calendar once
 // each day has turned. So a pickup, lane or ask stored some other way (by a hand-made
 // change to its row), whose word was lost, or lost with Restate's storage is timed again
 // within a day, and at once by calling Timers/rows/restore in Restate's UI. It may be called by
@@ -35,6 +36,7 @@ import (
 type Timers struct {
 	Backend      *Backend
 	DataPlatform *DataPlatform
+	Metrics      *Metrics
 	Retry        Retry         // after a list that wasn't answered (zero: 10 s doubling to 5 minutes)
 	Again        time.Duration // how long after the first list the second is read (zero: 5 minutes)
 	Leagues      bool          // League is served
@@ -45,12 +47,13 @@ const (
 	TimersObject   = "Timers"
 	rowsKey        = "rows"        // the backend's
 	gameNightsKey  = "game-nights" // the data platform's
+	metricsKey     = "metrics"     // the metrics proxy's
 	restoreHandler = "restore"
 	passesKey      = "passes" // how many lists are left to read
 )
 
 // TimerLists are the keys whose lists this service sets its timers from.
-var TimerLists = []string{rowsKey, gameNightsKey}
+var TimerLists = []string{rowsKey, gameNightsKey, metricsKey}
 
 // TimersHandlers is every handler the object serves.
 var TimersHandlers = []string{restoreHandler, fireHandler}
@@ -64,7 +67,8 @@ func (t Timers) timer() timer {
 func (t Timers) Definition() restate.ServiceDefinition {
 	return restate.NewObject(TimersObject,
 		restate.WithDocumentation("Sets every timer the database's rows call for that isn't held. Call restore on the "+
-			"key "+rowsKey+" (the backend's) or "+gameNightsKey+" (the data platform's) to do it now."),
+			"key "+rowsKey+" (the backend's), "+gameNightsKey+" (the data platform's) or "+metricsKey+
+			" (the metrics proxy's) to do it now."),
 		persistent,
 	).
 		Handler(restoreHandler, restate.NewObjectHandler(t.Restore)).
@@ -88,8 +92,11 @@ func (t Timers) Fire(ctx restate.ObjectContext, _ restate.Void) (restate.Void, e
 		return restate.Void{}, err
 	}
 	restore := t.rows
-	if restate.Key(ctx) == gameNightsKey {
+	switch restate.Key(ctx) {
+	case gameNightsKey:
 		restore = t.gameNights
+	case metricsKey:
+		restore = t.metricsJobs
 	}
 	timers, unread := restore(ctx)
 	if unread != nil {
@@ -134,6 +141,23 @@ func (t Timers) served(timers []dataplatform.Timer) []dataplatform.Timer {
 	return slices.DeleteFunc(timers, func(due dataplatform.Timer) bool {
 		return due.Object == dataplatform.TimedObjectLeague && !t.Leagues
 	})
+}
+
+// metricsJobs is rows for the metrics proxy's list.
+func (t Timers) metricsJobs(ctx restate.ObjectContext) (int, error) {
+	list, err := once(ctx, "timers", t.Metrics.ReadTimers)
+	if err != nil {
+		return 0, err
+	}
+	for _, due := range list.Timers {
+		switch job := string(due.Job); job {
+		case warningsJob, cleanUpJob:
+			giveTime(ctx, backend.CalendarObject, job, due.DueAt)
+		default: // the calendar would run it as somebody else's
+			ctx.Log().Error("the metrics proxy times a job that this build doesn't have of it", "job", job)
+		}
+	}
+	return len(list.Timers), nil
 }
 
 // in times the next list that long from now.

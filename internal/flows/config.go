@@ -22,12 +22,14 @@ type Config struct {
 	// caller (Unsigned), for a local run only.
 	IdentityKeys []string
 	Unsigned     bool
-	// DATA_PLATFORM_URL, FEATURES_SERVER_ENDPOINT and FEATURES_TOKEN: the data platform's
-	// step routes, which take Token too and where the runs of the flows' jobs are
-	// reported, and the pricing engine.
+	// DATA_PLATFORM_URL, FEATURES_SERVER_ENDPOINT and FEATURES_TOKEN, METRICS_URL and METRICS_TOKEN:
+	// the data platform's step routes, which take Token too and where the runs of the flows' jobs
+	// are reported, the pricing engine, and the metrics proxy (the repo moxie).
 	DataPlatformURL string
 	FeaturesURL     string
 	FeaturesToken   string
+	MetricsURL      string
+	MetricsToken    string
 	// LEAGUES_IN_FLOWS: true once our copy of each fantasy league is kept (League).
 	Leagues bool
 	// HEARTBEAT_URL: an outside monitor's, pinged once the data platform has the report of a
@@ -51,6 +53,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		DataPlatformURL: getenv("DATA_PLATFORM_URL"),
 		FeaturesURL:     getenv("FEATURES_SERVER_ENDPOINT"),
 		FeaturesToken:   getenv("FEATURES_TOKEN"),
+		MetricsURL:      getenv("METRICS_URL"),
+		MetricsToken:    getenv("METRICS_TOKEN"),
 		HeartbeatURL:    getenv("HEARTBEAT_URL"),
 	}
 	keys := strings.TrimSpace(getenv("RESTATE_IDENTITY_KEYS"))
@@ -74,9 +78,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			cfg.IngressURL = u.Scheme + "://" + u.Host
 		}
 	}
-	if cfg.BackendURL == "" || cfg.Token == "" || cfg.DataPlatformURL == "" || cfg.FeaturesURL == "" || cfg.FeaturesToken == "" {
-		return cfg, fmt.Errorf("BACKEND_INTERNAL_URL, PIPELINE_API_TOKEN, DATA_PLATFORM_URL, FEATURES_SERVER_ENDPOINT and " +
-			"FEATURES_TOKEN are all required")
+	for _, name := range []string{"BACKEND_INTERNAL_URL", "PIPELINE_API_TOKEN", "DATA_PLATFORM_URL", "FEATURES_SERVER_ENDPOINT",
+		"FEATURES_TOKEN", "METRICS_URL", "METRICS_TOKEN"} {
+		if getenv(name) == "" {
+			return cfg, fmt.Errorf("%s is required", name)
+		}
 	}
 	if raw := getenv("LEAGUES_IN_FLOWS"); raw != "" {
 		on, err := strconv.ParseBool(raw)
@@ -91,7 +97,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	for name, raw := range map[string]string{"BACKEND_INTERNAL_URL": cfg.BackendURL, "RESTATE_ADMIN_URL": cfg.AdminURL,
 		"RESTATE_INGRESS_URL": cfg.IngressURL, "FLOWS_SELF_URL": cfg.SelfURL, "DATA_PLATFORM_URL": cfg.DataPlatformURL,
-		"FEATURES_SERVER_ENDPOINT": cfg.FeaturesURL} {
+		"FEATURES_SERVER_ENDPOINT": cfg.FeaturesURL, "METRICS_URL": cfg.MetricsURL} {
 		if raw == "" {
 			continue
 		}

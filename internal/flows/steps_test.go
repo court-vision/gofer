@@ -19,6 +19,7 @@ import (
 
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
+	"github.com/court-vision/typestry/go/metrics"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/rs/zerolog"
 )
@@ -107,7 +108,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	defer there.Close()
 	platform.answers(jobRuns, struct{}{})
 	services := Connect(Config{BackendURL: there.URL, Token: "tok", DataPlatformURL: here.URL + "/", FeaturesURL: there.URL,
-		FeaturesToken: "tok"}, zerolog.Nop())
+		FeaturesToken: "tok", MetricsURL: there.URL, MetricsToken: "tok"}, zerolog.Nop())
 	ctx, look := context.Background(), dataplatform.Look{}
 
 	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), dataplatform.LookAnswer{Did: "stored the game logs"})
@@ -127,6 +128,9 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
 	others.answers(backend.RunAsksPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeLooked})
 	others.answers(backend.RedactOldQuestionsPath(), backend.RetentionAnswer{Redacted: 1, DueAt: time.Now()})
+	others.answers(metrics.RunJobPath(cleanUpJob), bare(`{"did":"2 days gone","due_at":"2026-12-28T10:00:00Z"}`))
+	others.answers(metrics.RunJobPath(warningsJob), bare(`{"did":"no time for the next"}`))
+	others.answers(metrics.ReadTimersPath(), metricsTimers())
 	others.answers(backend.StoreAskPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeStored})
 
 	_, _ = services.DataPlatform.LookAtNight(ctx, "2026-12-22", look)
@@ -141,6 +145,13 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	_, _ = services.Backend.DecideLanes(ctx, "7")
 	_, _ = services.Backend.RunAsks(ctx, "7")
 	_, _ = services.Backend.RedactOldQuestions(ctx)
+	if done, err := services.Metrics.RunJob(ctx, cleanUpJob); err != nil || done.Did != "2 days gone" {
+		t.Fatalf("the clean-up = %+v, %v", done, err)
+	}
+	if done, err := services.Metrics.RunJob(ctx, warningsJob); err == nil {
+		t.Fatalf("an answer without a next time was taken: %+v", done)
+	}
+	_, _ = services.Metrics.ReadTimers(ctx)
 	_, _ = services.Backend.StoreAsk(ctx, "7", backend.ScheduleAsk{})
 	for _, source := range ingress.Sources {
 		if _, err := services.DataPlatform.LookAtSource(ctx, source, look); err != nil {
@@ -161,7 +172,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		"night-prices": "success 200", "engine-rerun": "success 200", "scheduled-pickups": "success 200", "stream-lanes": "success 200",
 		"dime-asks": "success 200", "question-retention": "success 200", "availability": "success 200", "news": "success 200",
 		"player-profiles": "success 200", "schedule-sync": "success 200", "news-claims": "failure 503", "late-scratch": "success 200",
-		"dime-checkins": "success 200"}
+		"dime-checkins": "success 200", "metrics-clean-up": "success 200", "metrics-morning": "failure 200"}
 	var got map[string]string
 	for range 100 {
 		if got = reported(t, platform); len(got) == len(want) {

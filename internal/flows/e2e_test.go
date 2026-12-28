@@ -52,12 +52,15 @@ func TestEndToEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// The backend, the data platform and the features service
+	// The backend, the data platform, the features service and the metrics proxy
 	fake, platform, engine := newFakeBackend(testToken), newFakeBackend(testToken), newFakeBackend("features-token")
+	proxy := newFakeBackend("metrics-token")
 	stub, platformStub, engineStub := httptest.NewServer(fake), httptest.NewServer(platform), httptest.NewServer(engine)
+	proxyStub := httptest.NewServer(proxy)
 	defer stub.Close()
 	defer platformStub.Close()
 	defer engineStub.Close()
+	defer proxyStub.Close()
 	platform.answers(jobRuns, struct{}{}) // takes the reports from the start
 
 	base := t.TempDir()
@@ -85,15 +88,16 @@ func TestEndToEnd(t *testing.T) {
 	reports := reporter.New(platformStub.URL, testToken, zerolog.Nop())
 	steps, retry := NewBackend(stub.URL, testToken, reports), Retry{First: time.Second, Max: 2 * time.Second}
 	looks, features := NewDataPlatform(platformStub.URL, testToken, reports), NewFeatures(engineStub.URL, "features-token", reports)
+	measured := NewMetrics(proxyStub.URL, "metrics-token", reports)
 	handler, err := server.NewRestate().
 		Bind(Pickup{Backend: steps, Retry: retry}.Definition()).
 		Bind(Lane{Backend: steps, Retry: retry}.Definition()).
 		Bind(Ask{Backend: steps, Retry: retry}.Definition()).
 		Bind(Account{Backend: steps}.Definition()).
-		Bind(Timers{Backend: steps, DataPlatform: looks, Retry: retry, Again: 2 * time.Second, Leagues: true}.Definition()).
+		Bind(Timers{Backend: steps, DataPlatform: looks, Metrics: measured, Retry: retry, Again: 2 * time.Second, Leagues: true}.Definition()).
 		Bind(Night{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(Morning{DataPlatform: looks, Retry: retry}.Definition()).
-		Bind(Calendar{DataPlatform: looks, Backend: steps, Retry: retry}.Definition()).
+		Bind(Calendar{DataPlatform: looks, Backend: steps, Metrics: measured, Retry: retry}.Definition()).
 		Bind(Engine{Features: features, DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(Source{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(NewsReader{DataPlatform: looks, Retry: retry}.Definition()).
@@ -124,13 +128,14 @@ func TestEndToEnd(t *testing.T) {
 			"Team":        func(t *testing.T) { teamEndToEnd(t, platform, fake) },
 			"Account":     func(t *testing.T) { accountEndToEnd(t, platform, fake) },
 			"League":      func(t *testing.T) { leagueEndToEnd(t, platform) },
+			"Metrics":     func(t *testing.T) { metricsEndToEnd(t, proxy, platform) },
 		} {
 			t.Run(name, func(t *testing.T) { t.Parallel(); test(t) })
 		}
 	})
 
-	// It has both lists read, which the others count
-	t.Run("the timers are read back once a day has turned", func(t *testing.T) { dayTurnEndToEnd(t, platform, fake) })
+	// It has every list read, which the others count
+	t.Run("the timers are read back once a day has turned", func(t *testing.T) { dayTurnEndToEnd(t, platform, fake, proxy) })
 
 	t.Run("a timer that comes due while this service is down fires once it is back", func(t *testing.T) {
 		id := newID()
