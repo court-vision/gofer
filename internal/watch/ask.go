@@ -21,6 +21,19 @@ const (
 	wordsMax = 120
 )
 
+// refusal is an answer that isn't a 2xx: its status, and its own words if it had any.
+type refusal struct {
+	status int
+	words  string
+}
+
+func (r refusal) Error() string {
+	if r.words == "" {
+		return fmt.Sprintf("answered %d", r.status)
+	}
+	return fmt.Sprintf("answered %d, %s", r.status, r.words)
+}
+
 // newAsker returns the question put to a service: nil when it is up, otherwise why
 // not, in words for a message. Each question makes a connection of its own, so that one
 // left open to a container that is gone answers for nobody.
@@ -40,10 +53,7 @@ func newAsker() func(context.Context, Service) error {
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 			return nil
 		}
-		if words := said(resp); words != "" {
-			return fmt.Errorf("answered %d, %s", resp.StatusCode, words)
-		}
-		return fmt.Errorf("answered %d", resp.StatusCode)
+		return refusal{status: resp.StatusCode, words: said(resp)}
 	}
 }
 

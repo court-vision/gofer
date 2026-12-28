@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
+
 	"gofer/internal/logger"
 	"gofer/internal/watch"
 )
@@ -22,6 +24,7 @@ func main() {
 		os.Exit(1)
 	}
 	log := logger.Named("watcher", cfg.LogLevel, cfg.LogJSON)
+	metrics.Start(metrics.Settings{Service: "watcher", URL: cfg.MetricsURL, Token: cfg.MetricsToken, Log: logger.Slog(log)})
 	watcher := watch.New(cfg.Services, watch.NewDiscord(cfg.Webhook), log)
 
 	mux := http.NewServeMux()
@@ -41,5 +44,6 @@ func main() {
 		log.Fatal().Err(err).Msg("nobody can be told")
 	}
 	log.Info().Msg("watcher stopped")
+	metrics.Stop(3 * time.Second)
 	_ = srv.Close()
 }

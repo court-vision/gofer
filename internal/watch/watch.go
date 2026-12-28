@@ -23,6 +23,8 @@ const (
 	late = 2 * time.Minute
 	// stuck is how long the rounds may stand still before the watcher itself isn't well.
 	stuck = 5 * Every
+	// again is how often a service that stays as it is, is measured as such.
+	again = 10 * Every
 	// linesMax is how many lines wait for Discord. Past it the oldest go.
 	linesMax = 200
 	// refused takes the place of a line's why when Discord won't have it.
@@ -36,6 +38,13 @@ type service struct {
 	against  int       // answers in a row that say otherwise
 	since    time.Time // when the first of those came
 	downFrom time.Time
+	measured time.Time // when its last point of service.up was
+}
+
+// answer is what came of asking a service: nil when it is up, and how long it took.
+type answer struct {
+	not  error
+	took time.Duration
 }
 
 // line is something to say, and when it was so. The text is our own words, and why may
@@ -90,13 +99,15 @@ func (w *Watcher) Run(ctx context.Context) error {
 // Round asks every service at once, and says what has changed. An error is one of Run's:
 // what Discord didn't take for any other reason is said again after the next round.
 func (w *Watcher) Round(ctx context.Context) error {
-	answers := make([]error, len(w.services))
+	answers := make([]answer, len(w.services))
 	var asked sync.WaitGroup
 	for i, s := range w.services {
 		asked.Add(1)
 		go func() {
 			defer asked.Done()
-			answers[i] = w.ask(ctx, s.Service)
+			start := time.Now()
+			not := w.ask(ctx, s.Service)
+			answers[i] = answer{not: not, took: time.Since(start)}
 		}()
 	}
 	asked.Wait()
@@ -106,7 +117,8 @@ func (w *Watcher) Round(ctx context.Context) error {
 
 	now := w.now()
 	for i, s := range w.services {
-		w.heed(s, answers[i], now)
+		news := w.heed(s, answers[i].not, now)
+		s.measure(answers[i], news, now)
 	}
 	if !w.started {
 		w.started = true
@@ -122,39 +134,40 @@ func (w *Watcher) Round(ctx context.Context) error {
 
 // heed takes a service's answer: one that says what is known changes nothing, and
 // inARow that say otherwise are news.
-func (w *Watcher) heed(s *service, answer error, now time.Time) {
+func (w *Watcher) heed(s *service, answer error, now time.Time) (news bool) {
 	if answer != nil {
 		w.log.Warn().Str("target", s.Name).Str("why", answer.Error()).Msg("no good answer")
 	}
 	if (answer != nil) == s.down {
 		s.against = 0
-		return
+		return false
 	}
 	if s.against++; s.against == 1 {
 		s.since = now
 	}
 	if s.against < inARow {
-		return
+		return false
 	}
 	s.down, s.against = !s.down, 0
 	if s.down {
 		s.downFrom = s.since
 		w.log.Error().Str("target", s.Name).Str("why", answer.Error()).Msg("down")
 		w.say(now, fmt.Sprintf("🔴 **%s** is down", s.Name), ": "+answer.Error())
-		return
+		return true
 	}
 	lasted := s.since.Sub(s.downFrom)
 	w.log.Info().Str("target", s.Name).Dur("lasted", lasted).Msg("back")
 	w.say(now, fmt.Sprintf("🟢 **%s** is back, after %s", s.Name, minutes(lasted)), "")
+	return true
 }
 
 // hello is the first line: it shows that a message arrives, and who is up. A watcher
 // that starts while something is down has forgotten what it said before.
-func (w *Watcher) hello(answers []error) (text, why string) {
+func (w *Watcher) hello(answers []answer) (text, why string) {
 	var not []string
 	for i, s := range w.services {
-		if answers[i] != nil {
-			not = append(not, "**"+s.Name+"** ("+answers[i].Error()+")")
+		if why := answers[i].not; why != nil {
+			not = append(not, "**"+s.Name+"** ("+why.Error()+")")
 		}
 	}
 	text = fmt.Sprintf("👀 Watching %d services from now on.", len(w.services))

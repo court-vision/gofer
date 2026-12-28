@@ -451,12 +451,14 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notif
 - **Up** is a 2xx within ten seconds. Two misses in a row are news, and so are two good answers after that, so a deploy or a hiccup says nothing. What changes in one round is one message. A refusal's own words go with it when they are plain text: `🔴 clock is down: answered 503, nothing got done for 11 minutes`.
 - **A message Discord didn't take** is sent again after the next round, with how old it is. Of one it refuses for good (`400`) the lines go one by one, and a line it still refuses goes without its reason, which is then in the log: no news is lost, and none waits behind it.
 - **As it starts** it posts how many services it watches and who didn't answer. `/health` answers `503` until Discord has taken a message, so a build that can't tell anybody never replaces one that can. A webhook that is gone, or one that refuses everything, ends the process, and Railway's webhook for crashes tells the owners.
+- **Who is up is measured too** (`service.up`): a point for each service as that changes, and one every ten minutes, with how long its health check took. The ops dashboard's map of the services goes by it. It has no rule, since Discord hears first, and the watcher goes by nothing that comes of it: without the proxy it watches just the same.
 - **What it can't tell:** that Railway itself is down, since it runs there. https://status.railway.com has a Subscribe button for that.
 
 | Variable (`watcher`) | Default | |
 |---|---|---|
 | `ALERT_WEBHOOK_URL` | required | The Discord webhook of a private channel. Who has it can post there: it is never logged. |
 | `WATCH_SERVICES` | required | What to watch: `name=address`, one a line. A new service needs a line here and no merge. |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy: its private URL, and its bearer. Without both, nothing is measured. |
 | `PORT` | `8086` | Railway injects it. |
 
 Give a service that people reach from outside its public address (then Railway's edge is checked too), and any other its private one, as references: `moxie=http://${{moxie.RAILWAY_PRIVATE_DOMAIN}}:${{moxie.PORT}}/health`. For the clock and the flows ask `/working`: their `/health` answers for as long as the process runs. Leave out a service that sleeps when idle, since asking would keep it awake.
