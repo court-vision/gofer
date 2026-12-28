@@ -47,7 +47,7 @@ type client struct {
 
 	reports *reporter.Reporter // nil: calls aren't reported
 	job     string             // the job a call is reported as ("": it isn't)
-	clocks  bool               // the call is what a clock's beat asked for, so its report pings the heartbeat
+	clocks  bool               // the call is what a clock's beat asked for, so its success is the flows' working (Services.LastRead)
 }
 
 func newClient(baseURL, token string, reports *reporter.Reporter) client {
@@ -64,7 +64,7 @@ func (c client) as(job string) client {
 }
 
 // onTheClock is as for a job that a clock's beat sets off. The clock only hands it over, so
-// the outside monitor hears that it is done from here (Config.HeartbeatURL).
+// that it was done is known here (Services.LastRead).
 func (c client) onTheClock(job string) client {
 	c = c.as(job)
 	c.clocks = true

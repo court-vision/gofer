@@ -248,3 +248,18 @@ func TestARestingTickIsPassedOver(t *testing.T) {
 		t.Errorf("after the rest, status = %+v; want a recorded clock run", st)
 	}
 }
+
+// LastDone is a clock run that ended well: not one that failed, and not an event run,
+// which would cover for clocks that have stopped.
+func TestLastDoneIsAClockRunThatEndedWell(t *testing.T) {
+	s := New(zerolog.Nop())
+	s.finish("availability", TriggerClock, time.Now(), errors.New("refused"))
+	s.finish("availability", TriggerEvent, time.Now(), nil)
+	if at := s.LastDone(); !at.IsZero() {
+		t.Fatalf("LastDone = %s, want never", at)
+	}
+	s.finish("availability", TriggerClock, time.Now(), nil)
+	if at := s.LastDone(); time.Since(at) > time.Minute {
+		t.Fatalf("LastDone = %s, want just now", at)
+	}
+}

@@ -36,16 +36,6 @@ func main() {
 
 	client := pipeline.NewClient(cfg, log)
 	rep := reporter.New(cfg.DataPlatformURL, cfg.PipelineAuth, log)
-	// The heartbeat: an outside monitor hears from the clock after job
-	// successes, and tells the owner when it stops hearing.
-	if cfg.HeartbeatURL != "" {
-		if err := rep.SetHeartbeat(cfg.HeartbeatURL); err != nil {
-			// The monitor then hears nothing and says so: a bad URL can't pass quietly.
-			log.Error().Str("event", "heartbeat_off").Err(err).Msg("HEARTBEAT_URL refused: the heartbeat is off")
-		}
-	} else {
-		log.Info().Str("event", "heartbeat_off").Msg("HEARTBEAT_URL is not set: no outside monitor hears from the clock")
-	}
 
 	sched := scheduler.New(log)
 	// The features service (the pricing engine): its rerun job runs only when

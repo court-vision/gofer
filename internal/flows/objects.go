@@ -31,6 +31,10 @@ type Services struct {
 	Metrics      *Metrics      // nil: the metrics proxy's jobs aren't run
 	Sources      bool          // SOURCES_IN_FLOWS: the outside sources and what follows from them, with the game nights
 	Leagues      bool          // LEAGUES_IN_FLOWS: our copy of each fantasy league, with the game nights
+
+	// LastRead is when an outside source was last read (zero: not yet), which goes on every
+	// few minutes, day and night. nil: no source is read here.
+	LastRead func() time.Time
 }
 
 // Connect makes the clients for the addresses cfg has. With the data platform's,
@@ -39,12 +43,6 @@ func Connect(cfg Config, log zerolog.Logger) Services {
 	var reports *reporter.Reporter
 	if cfg.DataPlatformURL != "" {
 		reports = reporter.New(strings.TrimRight(cfg.DataPlatformURL, "/"), cfg.Token, log)
-		if cfg.HeartbeatURL != "" {
-			if err := reports.SetHeartbeat(cfg.HeartbeatURL); err != nil {
-				// As on the clock: the monitor then hears nothing, and says so
-				log.Error().Str("event", "heartbeat_off").Err(err).Msg("HEARTBEAT_URL refused: the heartbeat is off")
-			}
-		}
 	}
 	s := Services{Backend: NewBackend(cfg.BackendURL, cfg.Token, reports), Sources: cfg.Sources, Leagues: cfg.Leagues}
 	if cfg.GameNights() {
@@ -53,6 +51,9 @@ func Connect(cfg Config, log zerolog.Logger) Services {
 	}
 	if cfg.MetricsURL != "" {
 		s.Metrics = NewMetrics(cfg.MetricsURL, cfg.MetricsToken, reports)
+	}
+	if s.serving().Sources {
+		s.LastRead = reports.LastDone
 	}
 	return s
 }
