@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/rs/zerolog"
 )
@@ -24,6 +25,8 @@ const (
 	stuck = 5 * Every
 	// linesMax is how many lines wait for Discord. Past it the oldest go.
 	linesMax = 200
+	// refused is said in the place of a message that Discord won't have.
+	refused = "⚠️ I had news, and Discord refused the message. It is in the watcher's log on Railway."
 )
 
 // service is what the watcher knows of one.
@@ -65,8 +68,8 @@ func New(services []Service, tell func(context.Context, string) error, log zerol
 	return w
 }
 
-// Run does a round now and then one every minute, until ctx ends (nil) or Discord
-// doesn't know the webhook (ErrNoWebhook).
+// Run does a round now and then one every minute, until ctx ends (nil) or nobody can be
+// told: Discord doesn't know the webhook (ErrNoWebhook) or takes nothing (ErrRefused).
 func (w *Watcher) Run(ctx context.Context) error {
 	tick := time.NewTicker(Every)
 	defer tick.Stop()
@@ -82,8 +85,8 @@ func (w *Watcher) Run(ctx context.Context) error {
 	}
 }
 
-// Round asks every service at once, and says what has changed. The one error is
-// ErrNoWebhook: anything else Discord refuses is said again after the next round.
+// Round asks every service at once, and says what has changed. An error is one of Run's:
+// what Discord didn't take for any other reason is said again after the next round.
 func (w *Watcher) Round(ctx context.Context) error {
 	answers := make([]error, len(w.services))
 	var asked sync.WaitGroup
@@ -165,13 +168,19 @@ func (w *Watcher) say(at time.Time, text string) {
 	}
 }
 
-// post sends the lines that wait, as few messages as they fit in, oldest first.
+// post sends the lines that wait, as few messages as they fit in, oldest first. One that
+// Discord refuses for good makes way for the next, or everything after it would wait.
 func (w *Watcher) post(ctx context.Context, now time.Time) error {
 	for len(w.unsaid) > 0 {
 		text, took := message(w.unsaid, now)
-		if err := w.tell(ctx, text); err != nil {
+		err := w.tell(ctx, text)
+		if errors.Is(err, ErrRefused) {
+			w.log.Error().Str("text", text).Msg("refused")
+			err = w.tell(ctx, refused)
+		}
+		if err != nil {
 			w.log.Error().Str("why", err.Error()).Int("lines", len(w.unsaid)).Msg("not told")
-			if errors.Is(err, ErrNoWebhook) {
+			if errors.Is(err, ErrNoWebhook) || errors.Is(err, ErrRefused) {
 				return err
 			}
 			return nil
@@ -186,25 +195,44 @@ func (w *Watcher) post(ctx context.Context, now time.Time) error {
 
 // message is the first of the lines that fit in one message, and how many they are.
 func message(lines []line, now time.Time) (string, int) {
-	var text []rune
+	text := ""
 	for i, l := range lines {
-		words := l.text
+		add := l.text
 		if age := now.Sub(l.at); age >= late {
-			words += " (" + minutes(age) + " ago)"
+			add += " (" + minutes(age) + " ago)"
 		}
-		add := []rune(words)
 		if i > 0 {
-			add = append([]rune{'\n'}, add...)
+			add = "\n" + add
 		}
-		if len(text)+len(add) > messageMax {
+		if size(text+add) > messageMax {
 			if i > 0 {
-				return string(text), i
+				return text, i
 			}
-			return string(add[:messageMax]), 1
+			return cut(add), 1
 		}
-		text = append(text, add...)
+		text += add
 	}
-	return string(text), len(lines)
+	return text, len(lines)
+}
+
+// size is how long a text is as UTF-16 counts it.
+func size(text string) int {
+	n := 0
+	for _, r := range text {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+// cut is as much of the text as fits in one message.
+func cut(text string) string {
+	n := 0
+	for i, r := range text {
+		if n += utf16.RuneLen(r); n > messageMax {
+			return text[:i]
+		}
+	}
+	return text
 }
 
 func minutes(d time.Duration) string {

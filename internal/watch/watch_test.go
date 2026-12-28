@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/rs/zerolog"
 )
@@ -130,6 +131,40 @@ func TestAWebhookDiscordDoesntKnowStopsTheWatcher(t *testing.T) {
 	}
 }
 
+func TestAMessageDiscordRefusesMakesWay(t *testing.T) {
+	n := watching(t, "api", "moxie")
+	n.rounds(1)
+	var took []string
+	busy := false
+	n.tell = func(_ context.Context, text string) error {
+		switch {
+		case strings.Contains(text, "odd"):
+			return ErrRefused
+		case busy:
+			return errors.New("Discord answered 503")
+		}
+		took = append(took, text)
+		return nil
+	}
+	n.down["api"], busy = "answered 503, odd", true
+	n.rounds(2)
+	n.want(took) // not even that a message was refused could be said
+	busy = false
+	n.rounds(1)
+	n.want(took, refused)
+	n.down["moxie"] = "answered 503"
+	n.rounds(2)
+	n.want(took, refused, "🔴 **moxie** is down: answered 503")
+}
+
+func TestADiscordThatRefusesEverythingStopsTheWatcher(t *testing.T) {
+	n := watching(t, "api")
+	n.refuses = ErrRefused
+	if err := n.Run(t.Context()); !errors.Is(err, ErrRefused) {
+		t.Fatalf("Run = %v, want ErrRefused", err)
+	}
+}
+
 func TestARoundThatIsStoppedSaysNothing(t *testing.T) {
 	n := watching(t, "api")
 	n.rounds(2)
@@ -172,13 +207,13 @@ func TestLongNewsIsSeveralMessages(t *testing.T) {
 	at := time.Now()
 	var lines []line
 	for i := range 50 {
-		lines = append(lines, line{at: at, text: fmt.Sprintf("%02d %s", i, strings.Repeat("é", 100))})
+		lines = append(lines, line{at: at, text: fmt.Sprintf("%02d %s", i, strings.Repeat("🔴", 50))})
 	}
 	var all []string
 	for rest := lines; len(rest) > 0; {
 		text, took := message(rest, at)
-		if len([]rune(text)) > messageMax || took == 0 {
-			t.Fatalf("a message of %d characters with %d lines", len([]rune(text)), took)
+		if n := len(utf16.Encode([]rune(text))); n > messageMax || took == 0 {
+			t.Fatalf("a message of %d characters with %d lines", n, took)
 		}
 		all = append(all, strings.Split(text, "\n")...)
 		rest = rest[took:]
@@ -186,8 +221,8 @@ func TestLongNewsIsSeveralMessages(t *testing.T) {
 	if len(all) != 50 || !strings.HasPrefix(all[49], "49 ") {
 		t.Fatalf("%d lines came through", len(all))
 	}
-	if text, took := message([]line{{at: at, text: strings.Repeat("é", 3000)}}, at); took != 1 || len([]rune(text)) != messageMax {
-		t.Fatalf("one long line: %d lines, %d characters", took, len([]rune(text)))
+	if text, took := message([]line{{at: at, text: "é" + strings.Repeat("🔴", 3000)}}, at); took != 1 || size(text) != messageMax-1 {
+		t.Fatalf("one long line: %d lines, %d characters", took, size(text))
 	}
 }
 
@@ -258,10 +293,11 @@ func TestDiscord(t *testing.T) {
 		t.Fatalf("sent %v: want the text, with nobody rung", body)
 	}
 
-	for code, final := range map[int]bool{401: true, 404: true, 302: false, 400: false, 403: false, 429: false, 500: false} {
+	for code, want := range map[int]error{401: ErrNoWebhook, 404: ErrNoWebhook, 400: ErrRefused, 302: nil, 403: nil, 429: nil, 500: nil} {
 		status = code
 		err := tell(t.Context(), "x")
-		if err == nil || errors.Is(err, ErrNoWebhook) != final || strings.Contains(err.Error(), "secret") {
+		final := errors.Is(err, ErrNoWebhook) || errors.Is(err, ErrRefused)
+		if err == nil || final != (want != nil) || (final && !errors.Is(err, want)) || strings.Contains(err.Error(), "secret") {
 			t.Errorf("%d: %v", code, err)
 		}
 	}

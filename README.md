@@ -438,8 +438,8 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notif
 `cmd/watcher` asks every service once a minute whether it is up, and posts to a Discord channel when one isn't and when it is back. It took the place of Better Stack in December 2026, and it is the one loop we run beside the clock's (James, 2026-12-28: "This is exempt from my no loop / poll rule since it's essentially an external service"). It stands apart from what it watches: it posts to Discord by itself, not through the notifier or the metrics proxy, it needs no database, and what it knows is in memory.
 
 - **Up** is a 2xx within ten seconds. Two misses in a row are news, and so are two good answers after that, so a deploy or a hiccup says nothing. What changes in one round is one message. A refusal's own words go with it when they are plain text: `🔴 clock is down: answered 503, nothing got done for 11 minutes`.
-- **A message Discord didn't take** is sent again after the next round, with how old it is.
-- **As it starts** it posts how many services it watches and who didn't answer. `/health` answers `503` until Discord has taken a message, so a build that can't tell anybody never replaces one that can. A webhook that is gone ends the process, and Railway's webhook for crashes tells the owners.
+- **A message Discord didn't take** is sent again after the next round, with how old it is. One it refuses for good (`400`) goes to the log, and a line in the channel says so, so that the next ones don't wait behind it.
+- **As it starts** it posts how many services it watches and who didn't answer. `/health` answers `503` until Discord has taken a message, so a build that can't tell anybody never replaces one that can. A webhook that is gone, or one that refuses everything, ends the process, and Railway's webhook for crashes tells the owners.
 - **What it can't tell:** that Railway itself is down, since it runs there. https://status.railway.com has a Subscribe button for that.
 
 | Variable (`watcher`) | Default | |
