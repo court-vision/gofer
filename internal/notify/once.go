@@ -19,8 +19,9 @@ type once struct {
 }
 
 type askedFor struct {
-	user UserID
-	key  string
+	user   UserID
+	key    string
+	device DeviceID // 0 for all of them: trying one device settles nothing of a notification with the same key
 }
 
 type record struct {
@@ -32,8 +33,12 @@ type record struct {
 
 func newOnce() *once { return &once{seen: map[askedFor]*record{}, now: time.Now} }
 
-// take is what a key has had sent so far, held until its mutex is let go.
-func (o *once) take(user UserID, key string) *record {
+// take is what a notification has had sent so far, held until its mutex is let go.
+func (o *once) take(n Notification) *record {
+	asked := askedFor{user: n.UserID, key: n.Key}
+	if n.DeviceID != nil {
+		asked.device = *n.DeviceID
+	}
 	o.mu.Lock()
 	now := o.now()
 	for k, r := range o.seen {
@@ -41,10 +46,10 @@ func (o *once) take(user UserID, key string) *record {
 			delete(o.seen, k)
 		}
 	}
-	r, ok := o.seen[askedFor{user, key}]
+	r, ok := o.seen[asked]
 	if !ok {
 		r = &record{at: now}
-		o.seen[askedFor{user, key}] = r
+		o.seen[asked] = r
 	}
 	o.mu.Unlock()
 	r.mu.Lock()
