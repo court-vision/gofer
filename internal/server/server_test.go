@@ -37,7 +37,7 @@ func TestHandleHealth(t *testing.T) {
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	// Better Stack / CI keyword monitors match on this exact literal.
+	// A keyword check matches on this exact literal.
 	if !strings.Contains(rec.Body.String(), `"status":"ok"`) {
 		t.Errorf("body %s does not contain the literal \"status\":\"ok\"", rec.Body.String())
 	}

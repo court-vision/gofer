@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
+
 	"gofer/internal/logger"
 	"gofer/internal/wire"
 )
@@ -26,6 +28,7 @@ func main() {
 		os.Exit(1)
 	}
 	log := logger.Named("live-wire", cfg.LogLevel, cfg.LogJSON)
+	metrics.Start(metrics.Settings{Service: "live-wire", URL: cfg.MetricsURL, Token: cfg.MetricsToken, Log: logger.Slog(log)})
 
 	hub := wire.NewHub(cfg.MaxStreams, cfg.MaxPerAddr, cfg.Buffer)
 	srv := &http.Server{
@@ -64,5 +67,6 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Error().Err(err).Msg("live-wire shutdown")
 	}
+	metrics.Stop(3 * time.Second)
 	log.Info().Msg("shutdown complete")
 }

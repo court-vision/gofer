@@ -112,6 +112,7 @@ type Scheduler struct {
 	mu      sync.RWMutex
 	states  map[string]*jobState // keyed by job name
 	running map[string]time.Time // job name → start time (empty if not running)
+	done    time.Time            // LastDone
 	log     zerolog.Logger
 	started time.Time
 }
@@ -277,6 +278,9 @@ func (s *Scheduler) finish(jobName, trigger string, startTime time.Time, err err
 	if err != nil {
 		result = "failure"
 	}
+	if trigger == TriggerClock && err == nil {
+		s.done = now
+	}
 	if st, ok := s.states[jobName]; ok {
 		st.lastResult = result
 		st.lastRun = &now
@@ -421,6 +425,14 @@ func (s *Scheduler) Statuses() []JobStatus {
 	}
 
 	return statuses
+}
+
+// LastDone is when a clock run last ended well (zero: not yet). Event runs don't count:
+// they can't cover for clocks that have stopped.
+func (s *Scheduler) LastDone() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.done
 }
 
 // JobCount returns the number of registered jobs.

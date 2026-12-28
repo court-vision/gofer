@@ -140,7 +140,7 @@ func (t *TriggerTask) run(ctx context.Context, body []byte) (string, error) {
 			result.Attempts,
 			errMsg,
 			result.ResponseBody,
-			len(events) == 0, // a clock tick (or a run by hand): only these ping the heartbeat
+			len(events) == 0, // a clock tick (or a run by hand): only these count for reporter.LastDone
 		)
 	}
 

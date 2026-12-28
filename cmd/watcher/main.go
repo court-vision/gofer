@@ -1,0 +1,45 @@
+// Command watcher asks every service once a minute whether it is up, and tells Discord
+// when one isn't. See internal/watch.
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"gofer/internal/logger"
+	"gofer/internal/watch"
+)
+
+func main() {
+	cfg, err := watch.LoadConfig(os.Getenv)
+	if err != nil {
+		os.Stderr.WriteString("Configuration error: " + err.Error() + "\n")
+		os.Exit(1)
+	}
+	log := logger.Named("watcher", cfg.LogLevel, cfg.LogJSON)
+	watcher := watch.New(cfg.Services, watch.NewDiscord(cfg.Webhook), log)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health", watcher.Health)
+	srv := &http.Server{Addr: ":" + cfg.Port, Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Fatal().Err(err).Msg("watcher server")
+		}
+	}()
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	log.Info().Str("port", cfg.Port).Int("services", len(cfg.Services)).Msg("watcher starting")
+	if err := watcher.Run(ctx); err != nil {
+		// Railway then says that this service crashed, which reaches James another way.
+		log.Fatal().Err(err).Msg("nobody can be told")
+	}
+	log.Info().Msg("watcher stopped")
+	_ = srv.Close()
+}
