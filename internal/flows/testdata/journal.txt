@@ -320,8 +320,53 @@ timer.took
   restate.Get(timerKey)
   restate.Clear(timerKey)
 
+(the function that serves each handler)
+  LateScratchObject, changedHandler: LateScratch.Changed
+  LateScratchObject, fireHandler: LateScratch.Fire
+  MorningObject, fireHandler: looker.fire
+  MorningObject, timeHandler: timer.Time
+  NewsReaderObject, fireHandler: looker.fire
+  NewsReaderObject, timeHandler: timer.Time
+  TimersObject, fireHandler: Timers.Fire
+  TimersObject, restoreHandler: Timers.Restore
+  backend.AccountObject, backend.AccountSaveCommand: Account.Save
+  backend.AskObject, backend.AskCancelCommand: Ask.Cancel
+  backend.AskObject, backend.AskLookCommand: Ask.Look
+  backend.AskObject, backend.AskScheduleCommand: Ask.Schedule
+  backend.AskObject, fireHandler: Ask.Fire
+  backend.AskObject, timeHandler: timer.Time
+  backend.CalendarObject, backend.CalendarLookCommand: Calendar.Look
+  backend.CalendarObject, fireHandler: Calendar.Fire
+  backend.CalendarObject, timeHandler: timer.Time
+  backend.LaneObject, backend.LaneChangeCommand: Lane.Change
+  backend.LaneObject, backend.LaneStartCommand: Lane.Start
+  backend.LaneObject, fireHandler: Lane.Fire
+  backend.LaneObject, timeHandler: timer.Time
+  backend.LeagueObject, backend.LeagueOpenCommand: League.Open
+  backend.LeagueObject, fireHandler: looker.fire
+  backend.LeagueObject, timeHandler: timer.Time
+  backend.PickupObject, backend.PickupCancelCommand: Pickup.Cancel
+  backend.PickupObject, backend.PickupScheduleCommand: Pickup.Schedule
+  backend.PickupObject, dropHandler: timer.Drop
+  backend.PickupObject, fireHandler: Pickup.Fire
+  backend.PickupObject, timeHandler: timer.Time
+  backend.TeamObject, backend.TeamLookCommand: Team.Look
+  backend.TeamObject, fireHandler: Team.Fire
+  backend.TeamObject, hearHandler: Team.Hear
+  backend.TeamObject, timeHandler: timer.Time
+  dataplatform.EngineObject, dataplatform.EnginePokeCommand: Engine.Poke
+  dataplatform.EngineObject, fireHandler: Engine.Fire
+  dataplatform.NightObject, dataplatform.NightStateCommand: Night.State
+  dataplatform.NightObject, fireHandler: Night.Fire
+  dataplatform.NightObject, timeHandler: timer.Time
+  dataplatform.SourceObject, dataplatform.SourceTickCommand: Source.Tick
+  dataplatform.SourceObject, fireHandler: looker.fire
+  dataplatform.SourceObject, timeHandler: timer.Time
+
 (the constants named above)
   LateScratchObject = "LateScratch"
+  MorningObject = "Morning"
+  NewsReaderObject = "NewsReader"
   TimersObject = "Timers"
   backend.AccountObject = "Account"
   backend.AccountSaveCommand = "save"

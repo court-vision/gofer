@@ -28,8 +28,8 @@ const journalFile = "testdata/journal.txt"
 // began on the build before this one, and it fails for good (RT0016) when the steps are others.
 // The end-to-end test can't see that, since it runs one build.
 //
-// So the steps are kept in testdata/journal.txt, and a change to them is a change to that file,
-// which nobody makes without knowing it. What it doesn't see: a condition that changed or a return
+// So the steps are kept in testdata/journal.txt, with the function that serves each handler, and a
+// change to them is a change to that file, which nobody makes without knowing it. What it doesn't see: a condition that changed or a return
 // before a step (it reads the steps, not when each is taken), and the fields of a message that is
 // sent (the type registry says what may change in those).
 func TestAHandlersStepsAreChangedKnowingly(t *testing.T) {
@@ -60,21 +60,26 @@ pull request:
 }
 
 // journal lists, for each function that is given a handler's context, its journaled steps and the
-// functions it hands the context to, nested as the code nests them, and then the value of every
-// constant that they name.
+// functions it hands the context to, nested as the code nests them, then which function serves each
+// handler, and then the value of every constant that they name.
 func journal(t *testing.T) string {
 	t.Helper()
 	files, syntax, info := typed(t)
 	var listed []string
 	constants := map[string]string{}
+	served := []string{"(the function that serves each handler)"}
 	for _, file := range syntax {
 		for _, decl := range file.Decls {
 			f, ok := decl.(*ast.FuncDecl)
-			if !ok || f.Body == nil || !takesContext(info.Defs[f.Name].Type()) {
+			if !ok || f.Body == nil {
+				continue
+			}
+			w := walker{files: files, info: info, constants: constants}
+			served = append(served, w.served(f.Body)...)
+			if !takesContext(info.Defs[f.Name].Type()) {
 				continue
 			}
 			name := nameOf(info.Defs[f.Name].(*types.Func))
-			w := walker{files: files, info: info, constants: constants}
 			w.walk(f.Body, 1)
 			if len(w.lines) > 0 {
 				listed = append(listed, name+"\n"+strings.Join(w.lines, "\n")+"\n")
@@ -82,11 +87,12 @@ func journal(t *testing.T) string {
 		}
 	}
 	slices.Sort(listed)
+	slices.Sort(served[1:])
 	named := []string{"(the constants named above)"}
 	for _, name := range slices.Sorted(maps.Keys(constants)) {
 		named = append(named, fmt.Sprintf("  %s = %s", name, constants[name]))
 	}
-	return strings.Join(append(listed, strings.Join(named, "\n")+"\n"), "\n")
+	return strings.Join(append(listed, strings.Join(served, "\n")+"\n", strings.Join(named, "\n")+"\n"), "\n")
 }
 
 // typed is this package's code with the type of everything in it. The packages it imports are read
@@ -195,6 +201,51 @@ func nameOf(f *types.Func) string {
 	return typ.(*types.Named).Obj().Name() + "." + f.Name()
 }
 
+// served is the handlers that a function defines, each with its object and the function that runs it:
+// Restate finds the code of a call by those two names, so it may not become another function's.
+func (w *walker) served(body ast.Node) []string {
+	var lines []string
+	ast.Inspect(body, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallExpr)
+		if !ok || len(call.Args) < 2 || w.named(call) != "Handler" {
+			return true
+		}
+		made, ok := call.Args[1].(*ast.CallExpr)
+		if !ok || !strings.HasPrefix(w.named(made), "New") || fromSDK(w.info.TypeOf(made)) == "" {
+			return true
+		}
+		object := receiver(call) // x.Handler(...).Handler(...): the first in the chain is the object
+		for {
+			inner, ok := object.(*ast.CallExpr)
+			if !ok || w.named(inner) != "Handler" {
+				break
+			}
+			object = receiver(inner)
+		}
+		by := w.source(object)
+		if define, ok := object.(*ast.CallExpr); ok && len(define.Args) > 0 {
+			by = w.source(define.Args[0])
+			w.values(define.Args[0])
+		}
+		w.values(call.Args[0])
+		function := w.source(made.Args[0])
+		if f := w.declared(made.Args[0]); f != nil {
+			function = nameOf(f)
+		}
+		lines = append(lines, fmt.Sprintf("  %s, %s: %s", by, w.source(call.Args[0]), function))
+		return true
+	})
+	return lines
+}
+
+// named is f of x.f(...), or "" for a call that isn't one of a method or another package's.
+func (w *walker) named(call *ast.CallExpr) string {
+	if fun, ok := unindexed(call.Fun).(*ast.SelectorExpr); ok {
+		return fun.Sel.Name
+	}
+	return ""
+}
+
 type walker struct {
 	files     *token.FileSet
 	info      *types.Info
@@ -257,8 +308,7 @@ func (w *walker) walk(root ast.Node, depth int) {
 	})
 }
 
-// call adds what a call journals, after what runs before it. A function that a step is given runs in
-// the step, not in the handler.
+// call adds what a call journals, after what runs before it.
 func (w *walker) call(call *ast.CallExpr, depth int) {
 	step, of := w.step(call), receiver(call)
 	client, chained := of.(*ast.CallExpr)
@@ -273,7 +323,7 @@ func (w *walker) call(call *ast.CallExpr, depth int) {
 		w.walk(of, depth)
 	}
 	for _, arg := range call.Args {
-		if step == "" || !isFunction(arg) {
+		if !insideAStep(w.info.TypeOf(arg), arg) {
 			w.walk(arg, depth)
 		}
 	}
@@ -291,6 +341,21 @@ func receiver(call *ast.CallExpr) ast.Expr {
 }
 
 func isFunction(e ast.Expr) bool { _, ok := e.(*ast.FuncLit); return ok }
+
+// insideAStep says whether a function written in place is one that Restate runs as a step: it takes a
+// RunContext. What it does isn't journaled, only what it answers. Any other may take steps itself.
+func insideAStep(typ types.Type, e ast.Expr) bool {
+	if !isFunction(e) {
+		return false
+	}
+	params := typ.Underlying().(*types.Signature).Params()
+	for i := range params.Len() {
+		if fromSDK(params.At(i).Type()) == "RunContext" {
+			return true
+		}
+	}
+	return false
+}
 
 // step is what a call adds to the journal, written as in the code but for the functions it is given,
 // or "" when it adds nothing. It is one that takes the handler's context, or a method of what such a
@@ -345,21 +410,26 @@ func (w *walker) said(call *ast.CallExpr) string {
 			continue // how often a step is tried isn't journaled, its name is
 		}
 		said = append(said, text)
-		ast.Inspect(arg, func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.SelectorExpr:
-				w.value(n, n.Sel)
-				return false
-			case *ast.Ident:
-				w.value(n, n)
-			}
-			return true
-		})
+		w.values(arg)
 	}
 	return "(" + strings.Join(said, ", ") + ")"
 }
 
-// value keeps the value of a constant that a step names.
+// values keeps the value of every constant that a part of the code names.
+func (w *walker) values(in ast.Expr) {
+	ast.Inspect(in, func(node ast.Node) bool {
+		switch n := node.(type) {
+		case *ast.SelectorExpr:
+			w.value(n, n.Sel)
+			return false
+		case *ast.Ident:
+			w.value(n, n)
+		}
+		return true
+	})
+}
+
+// value keeps the value of a name that is a constant's.
 func (w *walker) value(as ast.Expr, name *ast.Ident) {
 	if constant, ok := w.info.Uses[name].(*types.Const); ok && constant.Pkg() != nil {
 		w.constants[w.source(as)] = constant.Val().ExactString()
