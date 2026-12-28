@@ -429,6 +429,9 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Checkin` ([`checkin.go`](internal/flows/checkin.go)) | one of Dime's check-ins (its id) | `run`: the whole check-in, in one step that is asked again when it breaks off | none |
 | `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
 | `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
+| `Plan` ([`plan.go`](internal/flows/plan.go)) | a kind of plan and its date (`night/2026-12-28`, `morning/2026-12-29`) | none: the flows send it its time | reads what there is to run, and has each pipeline run once those before it are done, until all are or the plan closes |
+| `Pipeline` ([`plan.go`](internal/flows/plan.go)) | a plan's key and a pipeline (`night/2026-12-28/team_stats`) | none: its plan calls `run` | none: `run` has it run, waits and has it run again, for as long as the plan is open |
+| `Queue` ([`plan.go`](internal/flows/plan.go)) | a kind of plan (`night`, `morning`) | none: a `Pipeline` calls `run` | none: `run` is one run of one pipeline, one at a time |
 | `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of), `metrics-clean-up` (old points go) and `metrics-silence` (something may no longer run) | `look`: the job runs now | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
 | `Engine` ([`engine.go`](internal/flows/engine.go)) | `nba` | `poke` (unsigned), from the flows, and from the data platform when something is changed by hand | the pricing engine prices again, and the night's new prices are kept |
 | `Source` ([`source.go`](internal/flows/source.go)) | an outside source: `availability`, `news`, `profiles`, `schedule` | `tick`, from the clock: its beat | reads the source, and passes on everything stored since the last answer |
@@ -597,7 +600,8 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
   platform keep the night's: three tries, after which the failure is logged and the rerun stands, and never before
   `rest_until`, which that answer sets and the object keeps.
 - **Every run is measured** (`job.run`) under the job's name, as the
-  clock's are: `post-game` (Night), `daily-rankings` (Morning), a calendar job's own name, `engine-rerun`,
+  clock's are: `post-game` (Night, and each call for a night's plan), `daily-rankings` (Morning, and each for a
+  morning's), a calendar job's own name, `engine-rerun`,
   `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks`, `team-looks`, `came-in` (Facts) and
   `dime-checkins` (each check-in's run). Each call is a run, so one night is several of `post-game`. The last two are the
   exception: one run, with how it ended, however often the backend was asked. A run that is ok means that the look was
@@ -610,6 +614,35 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
 - **A look may be long**: 10 minutes for a night or a calendar job, 17 for a morning, whose last step is the
   analyst's run. One cut off by a deploy of this service is asked for again by the new build, and the data
   platform answers that it is running and when to look back.
+
+### Plans: a night's and a morning's pipelines
+
+What takes the place of `Night`'s and `Morning`'s looks. Nothing starts a plan yet: the data platform's switch does, by
+naming `Plan` in the times it sets (Backboard row `pipeline-run-decisions`).
+
+```
+ a time ──► Plan/night/2026-12-28 ── read ──► data platform  POST .../plans/night/2026-12-28/read   (what each needs)
+                 │  each, once those before it are done
+                 ▼
+            Pipeline/night/2026-12-28/{name} ── its turn ──► Queue/night ── run ──► POST .../plans/night/2026-12-28/run
+                 ▲                                                                    │
+                 └── done · not_ready (until 2:15) · failed · busy ◄──────────────────┘
+```
+
+The data platform says what each pipeline needs and how a run went, in one of four words. The rest is here, and no
+pipeline is named here: the order, the waiting, how long after a failure one is run again, when that stops.
+
+- **The timers are Restate's.** Each pipeline that waits is a call that sleeps until its next run, so nothing works out
+  what is due next, and one that fails for hours holds up only what comes after it.
+- **When one is run again** is in one place, `Waits` in `plan.go`: 15 minutes after a failure or a source that isn't
+  ready (or when the answer says it will be, or as long as its step gives), 2 minutes when another run was going, and 30
+  seconds, doubling to 5 minutes, when nobody answered.
+- **A plan closes** when all are done, or once nothing would be run again before its closing time. A step whose earlier
+  one never got done isn't run, unless it says from when it goes ahead without. A plan that is read late runs each once.
+- **What to look at**: the object's state `pipelines` in Restate's UI has what each came to, or when it is run next. The
+  metric `plan.closed` alerts when a plan closed without one of them: a night at once, a morning in the daily email.
+- **To stop one**, cancel its invocation: a `Plan`'s takes its pipelines with it, and the next time sent to it starts it
+  over (what is stored already is stored again, or found). A `Pipeline`'s counts as a failure of that one.
 
 ### The outside sources
 
