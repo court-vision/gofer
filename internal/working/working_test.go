@@ -16,6 +16,14 @@ func TestHandlerGivesAServiceThatHasJustStartedItsTime(t *testing.T) {
 	}
 }
 
+func TestHandlerWithNothingToGoBy(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Handler(nil)(rec, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%d %q, want 200", rec.Code, rec.Body)
+	}
+}
+
 func TestAnswer(t *testing.T) {
 	if code, _ := answer(idle); code != http.StatusOK {
 		t.Fatalf("quiet for %s: %d, want 200", idle, code)

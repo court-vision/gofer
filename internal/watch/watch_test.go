@@ -238,6 +238,9 @@ func TestDiscord(t *testing.T) {
 	var body map[string]any
 	status := http.StatusNoContent
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.URL.Query(); got.Get("wait") != "true" || got.Get("thread_id") != "7" {
+			t.Errorf("asked with %q: want wait=true, and what the address had", r.URL.RawQuery)
+		}
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &body)
 		if status == http.StatusFound {
@@ -245,7 +248,7 @@ func TestDiscord(t *testing.T) {
 		}
 		w.WriteHeader(status)
 	}))
-	tell := NewDiscord(srv.URL + "/secret")
+	tell := NewDiscord(srv.URL + "/secret?thread_id=7")
 	if err := tell(t.Context(), "hello @everyone"); err != nil {
 		t.Fatal(err)
 	}

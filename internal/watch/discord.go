@@ -43,7 +43,13 @@ func NewDiscord(webhook string) func(context.Context, string) error {
 		if err != nil {
 			return errors.New("the webhook's address can't be asked")
 		}
+		// Without it Discord takes a message that it then doesn't keep, and says nothing.
+		query := req.URL.Query()
+		query.Set("wait", "true")
+		req.URL.RawQuery = query.Encode()
 		req.Header.Set("Content-Type", "application/json")
+		// Discord asks for a name in this form, and may turn a library's own away.
+		req.Header.Set("User-Agent", "DiscordBot (https://github.com/court-vision/gofer, 1)")
 		resp, err := client.Do(req)
 		if err != nil {
 			return errors.New(why(err))

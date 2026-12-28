@@ -60,15 +60,12 @@ func main() {
 	if err != nil {
 		log.Fatal().Err(err).Msg("flows handler")
 	}
-	if services.LastRead != nil {
-		// For the watcher, unsigned like Railway's health check: 503 once no source has been
-		// read for a while, which /health doesn't tell.
-		mux := http.NewServeMux()
-		mux.HandleFunc("GET /working", working.Handler(services.LastRead))
-		mux.Handle("/", handler)
-		handler = mux.ServeHTTP
-	}
-	srv := flows.HTTPServer("[::]:"+cfg.Port, handler)
+	// GET /working is for the watcher, unsigned like Railway's health check: 503 once no
+	// source has been read for a while, which /health doesn't tell.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /working", working.Handler(services.LastRead))
+	mux.Handle("/", handler)
+	srv := flows.HTTPServer("[::]:"+cfg.Port, mux)
 
 	// Registration is a startup step, three minutes at most. A build Restate
 	// never listed can't serve anything, so when it runs out the process exits
