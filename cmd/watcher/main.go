@@ -38,7 +38,12 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	log.Info().Str("port", cfg.Port).Int("services", len(cfg.Services)).Msg("watcher starting")
+	// Their names alone: an address is nobody's business here. The ops dashboard finds a service by its name.
+	names := make([]string, len(cfg.Services))
+	for i, service := range cfg.Services {
+		names[i] = service.Name
+	}
+	log.Info().Str("port", cfg.Port).Strs("services", names).Msg("watcher starting")
 	if err := watcher.Run(ctx); err != nil {
 		// Railway then says that this service crashed, which reaches James another way.
 		log.Fatal().Err(err).Msg("nobody can be told")
