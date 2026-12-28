@@ -126,7 +126,7 @@ func (who Person) way(kind Kind) string {
 // proof that a phone showed it.
 func (s *Sender) Send(ctx context.Context, n Notification) (Sent, error) {
 	log := s.log.With().Str("key", n.Key).Int("user_id", int(n.UserID)).Str("by", string(n.By)).Logger()
-	r := s.once.take(n.UserID, n.Key)
+	r := s.once.take(n)
 	defer r.mu.Unlock()
 	if r.done {
 		log.Info().Msg("already_sent")
