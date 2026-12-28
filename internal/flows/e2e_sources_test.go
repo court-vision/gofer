@@ -351,11 +351,18 @@ func dayTurnEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 	nights := func() int { return len(platform.askedOf(dataplatform.ReadTimersPath())) }
 	platform.answers(dataplatform.LookAtCalendarPath(dayTurnJob), http.StatusBadGateway,
 		dataplatform.LookAnswer{Did: "the day turned", DueAt: soon(24 * time.Hour)})
-	platform.answers(dataplatform.ReadTimersPath(), dataplatform.Timers{Timers: []dataplatform.Timer{}})
+	league := newID()
+	platform.answers(dataplatform.LookAtLeaguePath(league), dataplatform.LookAnswer{Did: "version 1", DueAt: soon(time.Hour)})
+	platform.answers(dataplatform.ReadTimersPath(), dataplatform.Timers{Timers: []dataplatform.Timer{
+		{Object: dataplatform.TimedObjectLeague, Key: league, DueAt: time.Now().UTC()}}}, dataplatform.Timers{Timers: []dataplatform.Timer{}})
 	fake.answers(backend.ReadTimersPath(), backend.Timers{Timers: []backend.Timer{{Object: backend.TimedObjectTeam, Key: key, DueAt: *soon(time.Hour)}}})
 	callOn[backend.Told](t, backend.CalendarObject, dayTurnJob, backend.CalendarLookCommand, backend.Look{Why: "a test"}, "")
 	waitUntil(t, "both lists read, twice each", func() bool { return rows() == 2 && nights() == 2 })
 	waitUntil(t, "a team whose word was lost timed", func() bool { return dueIn(stateOf(t, backend.TeamObject, key)) > 50*time.Minute })
+	waitUntil(t, "a league nobody has opened looked at", func() bool { return dueIn(stateOf(t, backend.LeagueObject, league)) > 50*time.Minute })
+	if looks := bodies[dataplatform.Look](t, platform, dataplatform.LookAtLeaguePath(league)); len(looks) != 1 || looks[0].OpenUntil != nil {
+		t.Fatalf("looked with %+v", looks)
+	}
 	time.Sleep(time.Second)
 	if rows() != 2 || nights() != 2 { // and not for the look that failed
 		t.Fatalf("read %d and %d times", rows(), nights())

@@ -71,7 +71,7 @@ func main() {
 			registered := flows.Register{
 				AdminURL: cfg.AdminURL,
 				SelfURL:  cfg.SelfURL,
-				Want:     flows.Handlers,
+				Want:     services.Served(),
 				Log:      log,
 				First:    2 * time.Second,
 				Every:    5 * time.Second,

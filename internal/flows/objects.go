@@ -1,6 +1,7 @@
 package flows
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -21,8 +22,7 @@ var persistent = restate.WithInvocationRetryPolicy(
 	restate.WithInitialRetryInterval(200*time.Millisecond), restate.WithRetryIntervalFactor(2),
 	restate.WithMaxRetryInterval(30*time.Second), restate.WithMaxRetryAttempts(1_000_000_000))
 
-// Handlers is each object's handlers: registration checks that Restate lists them, and
-// only an object that has one for it is given a time (giveTime).
+// Handlers is each object's handlers. Only an object that has one for it is given a time (giveTime).
 var Handlers = map[string][]string{
 	backend.PickupObject:      PickupHandlers,
 	backend.LaneObject:        LaneHandlers,
@@ -36,6 +36,7 @@ var Handlers = map[string][]string{
 	dataplatform.SourceObject: SourceHandlers,
 	NewsReaderObject:          NewsReaderHandlers,
 	LateScratchObject:         LateScratchHandlers,
+	backend.LeagueObject:      LeagueHandlers,
 	TimersObject:              TimersHandlers,
 }
 
@@ -44,6 +45,7 @@ type Services struct {
 	Backend      *Backend
 	DataPlatform *DataPlatform
 	Features     *Features
+	Leagues      bool // LEAGUES_IN_FLOWS: our copy of each fantasy league is kept
 }
 
 // Connect makes the clients for the addresses cfg has. Each look and each run of a job
@@ -60,12 +62,13 @@ func Connect(cfg Config, log zerolog.Logger) Services {
 		Backend:      NewBackend(cfg.BackendURL, cfg.Token, reports),
 		DataPlatform: NewDataPlatform(cfg.DataPlatformURL, cfg.Token, reports),
 		Features:     NewFeatures(cfg.FeaturesURL, cfg.FeaturesToken, reports),
+		Leagues:      cfg.Leagues,
 	}
 }
 
 // Objects are the definitions this service serves, over those services' steps.
 func (s Services) Objects() []restate.ServiceDefinition {
-	return []restate.ServiceDefinition{
+	objects := []restate.ServiceDefinition{
 		Pickup{Backend: s.Backend}.Definition(),
 		Lane{Backend: s.Backend}.Definition(),
 		Ask{Backend: s.Backend}.Definition(),
@@ -78,6 +81,19 @@ func (s Services) Objects() []restate.ServiceDefinition {
 		Engine{Features: s.Features, DataPlatform: s.DataPlatform}.Definition(),
 		Source{DataPlatform: s.DataPlatform}.Definition(),
 		NewsReader{DataPlatform: s.DataPlatform}.Definition(),
-		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform}.Definition(),
+		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Leagues: s.Leagues}.Definition(),
 	}
+	if s.Leagues {
+		objects = append(objects, League{DataPlatform: s.DataPlatform}.Definition())
+	}
+	return objects
+}
+
+// Served is the handlers of those objects, which registration waits for.
+func (s Services) Served() map[string][]string {
+	served := maps.Clone(Handlers)
+	if !s.Leagues {
+		delete(served, backend.LeagueObject)
+	}
+	return served
 }

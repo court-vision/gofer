@@ -76,3 +76,14 @@ func TestTheIngressIsTheAdminsHost(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigLeagues(t *testing.T) {
+	for raw, want := range map[string]bool{"true": true, "1": true, "false": false, "": false} {
+		if cfg, err := LoadConfig(env(map[string]string{"LEAGUES_IN_FLOWS": raw})); err != nil || cfg.Leagues != want {
+			t.Errorf("%q: %v, %v", raw, cfg.Leagues, err)
+		}
+	}
+	if _, err := LoadConfig(env(map[string]string{"LEAGUES_IN_FLOWS": "yes please"})); err == nil {
+		t.Error("neither true nor false accepted")
+	}
+}

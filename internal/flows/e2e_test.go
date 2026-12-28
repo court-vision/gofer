@@ -90,7 +90,7 @@ func TestEndToEnd(t *testing.T) {
 		Bind(Lane{Backend: steps, Retry: retry}.Definition()).
 		Bind(Ask{Backend: steps, Retry: retry}.Definition()).
 		Bind(Account{Backend: steps}.Definition()).
-		Bind(Timers{Backend: steps, DataPlatform: looks, Retry: retry, Again: 2 * time.Second}.Definition()).
+		Bind(Timers{Backend: steps, DataPlatform: looks, Retry: retry, Again: 2 * time.Second, Leagues: true}.Definition()).
 		Bind(Night{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(Morning{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(Calendar{DataPlatform: looks, Backend: steps, Retry: retry}.Definition()).
@@ -99,6 +99,7 @@ func TestEndToEnd(t *testing.T) {
 		Bind(NewsReader{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(LateScratch{Backend: steps, Retry: retry}.Definition()).
 		Bind(Team{Backend: steps, Retry: retry}.Definition()).
+		Bind(League{DataPlatform: looks, Retry: retry}.Definition()).
 		WithIdentityV1(identity).Handler()
 	if err != nil {
 		t.Fatal(err)
@@ -122,6 +123,7 @@ func TestEndToEnd(t *testing.T) {
 			"LateScratch": func(t *testing.T) { lateScratchEndToEnd(t, platform, fake) },
 			"Team":        func(t *testing.T) { teamEndToEnd(t, platform, fake) },
 			"Account":     func(t *testing.T) { accountEndToEnd(t, platform, fake) },
+			"League":      func(t *testing.T) { leagueEndToEnd(t, platform) },
 		} {
 			t.Run(name, func(t *testing.T) { t.Parallel(); test(t) })
 		}
@@ -327,7 +329,8 @@ func pickupEndToEnd(t *testing.T, fake *fakeBackend) {
 			dataplatform.NightObject: {fireHandler, timeHandler}, MorningObject: {fireHandler, timeHandler},
 			backend.CalendarObject: {fireHandler, timeHandler}, dataplatform.EngineObject: {fireHandler},
 			dataplatform.SourceObject: {fireHandler, timeHandler}, NewsReaderObject: {fireHandler, timeHandler},
-			LateScratchObject: {changedHandler, fireHandler}, backend.TeamObject: {hearHandler, fireHandler, timeHandler}} {
+			LateScratchObject: {changedHandler, fireHandler}, backend.TeamObject: {hearHandler, fireHandler, timeHandler},
+			backend.LeagueObject: {fireHandler, timeHandler}} {
 			for _, handler := range handlers {
 				body := []byte(nil)
 				if handler == timeHandler {

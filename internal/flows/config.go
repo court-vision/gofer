@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -27,6 +28,8 @@ type Config struct {
 	DataPlatformURL string
 	FeaturesURL     string
 	FeaturesToken   string
+	// LEAGUES_IN_FLOWS: true once our copy of each fantasy league is kept (League).
+	Leagues bool
 	// HEARTBEAT_URL: an outside monitor's, pinged once the data platform has the report of a
 	// source that was read (reporter.SetHeartbeat). The clock's own is pinged by live stats.
 	HeartbeatURL string
@@ -74,6 +77,13 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if cfg.BackendURL == "" || cfg.Token == "" || cfg.DataPlatformURL == "" || cfg.FeaturesURL == "" || cfg.FeaturesToken == "" {
 		return cfg, fmt.Errorf("BACKEND_INTERNAL_URL, PIPELINE_API_TOKEN, DATA_PLATFORM_URL, FEATURES_SERVER_ENDPOINT and " +
 			"FEATURES_TOKEN are all required")
+	}
+	if raw := getenv("LEAGUES_IN_FLOWS"); raw != "" {
+		on, err := strconv.ParseBool(raw)
+		if err != nil {
+			return cfg, fmt.Errorf("LEAGUES_IN_FLOWS is not true or false: %q", raw)
+		}
+		cfg.Leagues = on
 	}
 	if len(cfg.IdentityKeys) == 0 && !cfg.Unsigned {
 		return cfg, fmt.Errorf("RESTATE_IDENTITY_KEYS is required (Restate's public key, publickeyv1_...; " +

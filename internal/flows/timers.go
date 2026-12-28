@@ -3,10 +3,12 @@ package flows
 import (
 	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"gofer/internal/ingress"
 
+	"github.com/court-vision/typestry/go/dataplatform"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/rs/zerolog"
 )
@@ -35,6 +37,7 @@ type Timers struct {
 	DataPlatform *DataPlatform
 	Retry        Retry         // after a list that wasn't answered (zero: 10 s doubling to 5 minutes)
 	Again        time.Duration // how long after the first list the second is read (zero: 5 minutes)
+	Leagues      bool          // League is served
 }
 
 // TimersObject has a key for each list.
@@ -119,10 +122,18 @@ func (t Timers) gameNights(ctx restate.ObjectContext) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for _, due := range list.Timers {
+	timers := t.served(list.Timers)
+	for _, due := range timers {
 		giveTime(ctx, string(due.Object), due.Key, due.DueAt)
 	}
-	return len(list.Timers), nil
+	return len(timers), nil
+}
+
+// served leaves out the leagues while LEAGUES_IN_FLOWS is off: the data platform lists them all the same.
+func (t Timers) served(timers []dataplatform.Timer) []dataplatform.Timer {
+	return slices.DeleteFunc(timers, func(due dataplatform.Timer) bool {
+		return due.Object == dataplatform.TimedObjectLeague && !t.Leagues
+	})
 }
 
 // in times the next list that long from now.

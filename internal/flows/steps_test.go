@@ -57,16 +57,30 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 // Each object serves every command our services send it, and what the flows send
 // each other: no more and no fewer, since registration waits for exactly these.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
-	served := map[string][]string{}
-	for _, def := range (Services{}).Objects() {
-		served[def.Name()] = slices.Sorted(maps.Keys(def.Handlers()))
+	for leagues, count := range map[bool]int{false: 13, true: 14} {
+		services := Connect(Config{Leagues: leagues}, zerolog.Nop())
+		served := map[string][]string{}
+		for _, def := range services.Objects() {
+			served[def.Name()] = slices.Sorted(maps.Keys(def.Handlers()))
+		}
+		want := map[string][]string{}
+		for object, handlers := range services.Served() {
+			want[object] = slices.Sorted(slices.Values(handlers))
+		}
+		if len(want) != count || !maps.EqualFunc(served, want, slices.Equal) {
+			t.Fatalf("with the leagues %v: serves %v\nwant %v", leagues, served, want)
+		}
 	}
-	want := map[string][]string{}
-	for object, handlers := range Handlers {
-		want[object] = slices.Sorted(slices.Values(handlers))
+}
+
+// The data platform lists the leagues whether or not they are served here.
+func TestALeagueIsTimedOnlyWhereItIsServed(t *testing.T) {
+	list := []dataplatform.Timer{{Object: dataplatform.TimedObjectLeague, Key: "3"}, {Object: dataplatform.TimedObjectNight, Key: "2026-12-25"}}
+	if got := (Timers{Leagues: true}).served(slices.Clone(list)); len(got) != 2 {
+		t.Fatalf("on: %v", got)
 	}
-	if len(want) != 13 || !maps.EqualFunc(served, want, slices.Equal) {
-		t.Fatalf("serves %v\nwant %v", served, want)
+	if got := (Timers{}).served(slices.Clone(list)); len(got) != 1 || got[0].Object != dataplatform.TimedObjectNight {
+		t.Fatalf("off: %v", got)
 	}
 }
 
@@ -75,7 +89,8 @@ func TestTheObjectsServeTheirCommands(t *testing.T) {
 func TestWhatTakesATime(t *testing.T) {
 	takes := []string{string(backend.TimedObjectPickup), string(backend.TimedObjectLane), string(backend.TimedObjectAsk),
 		string(backend.TimedObjectCalendar), string(backend.TimedObjectTeam), string(dataplatform.TimedObjectNight),
-		string(dataplatform.TimedObjectMorning), string(dataplatform.TimedObjectSource), string(dataplatform.TimedObjectNewsReader)}
+		string(dataplatform.TimedObjectMorning), string(dataplatform.TimedObjectSource), string(dataplatform.TimedObjectNewsReader),
+		string(dataplatform.TimedObjectLeague)}
 	for _, object := range append(slices.Collect(maps.Keys(Handlers)), "Season") {
 		if got := takesTime(object); got != slices.Contains(takes, object) {
 			t.Errorf("%s takes a time: %v", object, got)
@@ -84,7 +99,7 @@ func TestWhatTakesATime(t *testing.T) {
 }
 
 // What a run of a job came to goes to the data platform under the job's name; the
-// steps of a command, and reading the timers, are nobody's job.
+// steps of a command, reading the timers and asking about a league are nobody's job.
 func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	platform, others := newFakeBackend("tok"), newFakeBackend("tok")
 	here, there := httptest.NewServer(platform), httptest.NewServer(others)
@@ -104,6 +119,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		platform.answers(dataplatform.LookAtSourcePath(source), dataplatform.LookAnswer{Did: "nothing due"})
 	}
 	platform.answers(dataplatform.LookAtUnreadNewsPath(), http.StatusServiceUnavailable)
+	platform.answers(dataplatform.LookAtLeaguePath("3"), dataplatform.LookAnswer{Did: "nothing has changed"})
 	others.answers(backend.AnswerLateScratchPath(), backend.ScratchAnswer{Outcome: backend.ScratchOutcomeAnswered})
 	others.answers(backend.LookAtTeamPath("7"), backend.TeamAnswer{Did: "nothing due"})
 	others.answers(backend.SaveSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
@@ -132,6 +148,9 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		}
 	}
 	_, _ = services.DataPlatform.LookAtUnreadNews(ctx, look)
+	if _, err := services.DataPlatform.LookAtLeague(ctx, "3", look); err != nil {
+		t.Fatal(err)
+	}
 	_, _ = services.Backend.AnswerLateScratch(ctx, backend.ScratchedPlayer{})
 	_, _ = services.Backend.LookAtTeam(ctx, "7", backend.LookAtTeam{})
 	if _, err := services.Backend.SaveSettings(ctx, "11", backend.SaveSettings{GoodUntil: time.Now().Add(time.Minute)}); err != nil {
