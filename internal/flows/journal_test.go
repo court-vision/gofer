@@ -5,11 +5,16 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/printer"
 	"go/token"
-	"io/fs"
+	"go/types"
+	"io"
+	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -24,8 +29,9 @@ const journalFile = "testdata/journal.txt"
 // The end-to-end test can't see that, since it runs one build.
 //
 // So the steps are kept in testdata/journal.txt, and a change to them is a change to that file,
-// which nobody makes without knowing it. What it doesn't see is a condition that changed, or a
-// return before a step: it reads the steps, not when each is taken.
+// which nobody makes without knowing it. What it doesn't see: a condition that changed or a return
+// before a step (it reads the steps, not when each is taken), and the fields of a message that is
+// sent (the type registry says what may change in those).
 func TestAHandlersStepsAreChangedKnowingly(t *testing.T) {
 	now := journal(t)
 	if *writeJournal {
@@ -53,68 +59,147 @@ pull request:
 	}
 }
 
-// journal lists, for each function that is given Restate's context, its journaled steps and the
-// functions it hands the context to, nested as the code nests them.
+// journal lists, for each function that is given a handler's context, its journaled steps and the
+// functions it hands the context to, nested as the code nests them, and then the value of every
+// constant that they name.
 func journal(t *testing.T) string {
 	t.Helper()
-	files := token.NewFileSet()
-	packages, err := parser.ParseDir(files, ".", func(f fs.FileInfo) bool { return !strings.HasSuffix(f.Name(), "_test.go") }, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var functions []*ast.FuncDecl
-	takes := map[string]bool{} // the names of those that are given the context
-	for _, file := range packages["flows"].Files {
+	files, syntax, info := typed(t)
+	var listed []string
+	constants := map[string]string{}
+	for _, file := range syntax {
 		for _, decl := range file.Decls {
-			if f, ok := decl.(*ast.FuncDecl); ok && f.Body != nil && contextOf(f) != "" {
-				functions = append(functions, f)
-				takes[f.Name.Name] = true
+			f, ok := decl.(*ast.FuncDecl)
+			if !ok || f.Body == nil || !takesContext(info.Defs[f.Name].Type()) {
+				continue
+			}
+			name := nameOf(info.Defs[f.Name].(*types.Func))
+			w := walker{files: files, info: info, constants: constants}
+			w.walk(f.Body, 1)
+			if len(w.lines) > 0 {
+				listed = append(listed, name+"\n"+strings.Join(w.lines, "\n")+"\n")
 			}
 		}
 	}
-	var listed []string
-	for _, f := range functions {
-		w := walker{files: files, ctx: contextOf(f), takes: takes}
-		w.walk(f.Body, 1)
-		if len(w.lines) > 0 {
-			listed = append(listed, nameOf(f)+"\n"+strings.Join(w.lines, "\n")+"\n")
-		}
-	}
 	slices.Sort(listed)
-	return strings.Join(listed, "\n")
+	named := []string{"(the constants named above)"}
+	for _, name := range slices.Sorted(maps.Keys(constants)) {
+		named = append(named, fmt.Sprintf("  %s = %s", name, constants[name]))
+	}
+	return strings.Join(append(listed, strings.Join(named, "\n")+"\n"), "\n")
 }
 
-// contextOf is the name f gives the context of a handler, or "" when it isn't given one. A
-// RunContext is no such context: it is what the inside of a step gets, and nothing there is journaled.
-func contextOf(f *ast.FuncDecl) string {
-	for _, param := range f.Type.Params.List {
-		typ, ok := param.Type.(*ast.SelectorExpr)
-		if !ok || len(param.Names) == 0 || typ.Sel.Name == "RunContext" || !strings.HasSuffix(typ.Sel.Name, "Context") {
+// typed is this package's code with the type of everything in it. The packages it imports are read
+// as the compiler left them in the build cache.
+func typed(t *testing.T) (*token.FileSet, []*ast.File, *types.Info) {
+	t.Helper()
+	out, err := exec.Command("go", "list", "-export", "-deps", "-f", "{{.ImportPath}}={{.Export}}", ".").Output()
+	if err != nil {
+		t.Fatalf("list the packages this one imports: %v", err)
+	}
+	compiled := map[string]string{}
+	for line := range strings.Lines(string(out)) {
+		path, file, _ := strings.Cut(strings.TrimSpace(line), "=")
+		compiled[path] = file
+	}
+	files := token.NewFileSet()
+	names, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var syntax []*ast.File
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		if from, ok := typ.X.(*ast.Ident); ok && from.Name == "restate" {
-			return param.Names[0].Name
+		file, err := parser.ParseFile(files, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
+		syntax = append(syntax, file)
 	}
-	return ""
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}}
+	check := types.Config{Importer: importer.ForCompiler(files, "gc", func(path string) (io.ReadCloser, error) { return os.Open(compiled[path]) })}
+	if _, err := check.Check("flows", files, syntax, info); err != nil {
+		t.Fatal(err)
+	}
+	return files, syntax, info
 }
 
-func nameOf(f *ast.FuncDecl) string {
-	if f.Recv == nil {
-		return f.Name.Name
+const sdk = "github.com/restatedev/sdk-go"
+
+// fromSDK is the name of a type that Restate's SDK declares, or "" for any other.
+func fromSDK(typ types.Type) string {
+	if pointer, ok := typ.(*types.Pointer); ok {
+		typ = pointer.Elem()
 	}
-	typ := f.Recv.List[0].Type
-	if star, ok := typ.(*ast.StarExpr); ok {
-		typ = star.X
+	var name *types.TypeName
+	switch at := typ.(type) {
+	case *types.Named:
+		name = at.Obj()
+	case *types.Alias:
+		name = at.Obj()
+	default:
+		return ""
 	}
-	return fmt.Sprintf("%s.%s", typ.(*ast.Ident).Name, f.Name.Name)
+	if name.Pkg() == nil || !strings.HasPrefix(name.Pkg().Path(), sdk) {
+		return ""
+	}
+	return name.Name()
+}
+
+// isContext says whether a type is the context of a handler. A RunContext is no such context: it is
+// what the inside of a step gets, and nothing there is journaled.
+func isContext(typ types.Type) bool {
+	name := fromSDK(typ)
+	return strings.HasSuffix(name, "Context") && name != "RunContext"
+}
+
+// journals says whether a type is what a call of Restate's gives back to go on with: a client, an
+// invocation or a future, whose methods are steps too.
+func journals(typ types.Type) bool {
+	if typ == nil || isContext(typ) || !types.IsInterface(typ) {
+		return false
+	}
+	name := fromSDK(typ)
+	return name != "" && name != "TerminalError" && name != "Map" // an error, and a request's headers
+}
+
+// takesContext says whether a function is given the context of a handler, whatever it is called by.
+func takesContext(typ types.Type) bool {
+	if typ == nil {
+		return false
+	}
+	signature, ok := typ.Underlying().(*types.Signature)
+	if !ok {
+		return false
+	}
+	for i := range signature.Params().Len() {
+		if isContext(signature.Params().At(i).Type()) {
+			return true
+		}
+	}
+	return false
+}
+
+// nameOf is a function's name, after that of the type it is a method of.
+func nameOf(f *types.Func) string {
+	of := f.Signature().Recv()
+	if of == nil {
+		return f.Name()
+	}
+	typ := of.Type()
+	if pointer, ok := typ.(*types.Pointer); ok {
+		typ = pointer.Elem()
+	}
+	return typ.(*types.Named).Obj().Name() + "." + f.Name()
 }
 
 type walker struct {
-	files *token.FileSet
-	ctx   string
-	takes map[string]bool
-	lines []string
+	files     *token.FileSet
+	info      *types.Info
+	constants map[string]string
+	lines     []string
 }
 
 func (w *walker) add(depth int, line string) {
@@ -161,57 +246,124 @@ func (w *walker) walk(root ast.Node, depth int) {
 			w.nested(depth, "case", parts...)
 			return false
 		case *ast.CallExpr:
-			step, inside := w.step(n)
-			for _, arg := range append([]ast.Expr{n.Fun}, n.Args...) { // what runs before the call itself
-				if inside && isFunction(arg) {
-					continue
-				}
-				w.walk(arg, depth)
-			}
-			if step != "" {
-				w.add(depth, step)
-			}
+			w.call(n, depth)
 			return false
+		case *ast.Ident:
+			if f := w.declared(n); f != nil && f.Name() != "Key" && takesContext(f.Type()) {
+				w.add(depth, nameOf(f)+", for a call below")
+			}
 		}
 		return true
 	})
 }
 
+// call adds what a call journals, after what runs before it. A function that a step is given runs in
+// the step, not in the handler.
+func (w *walker) call(call *ast.CallExpr, depth int) {
+	step, of := w.step(call), receiver(call)
+	client, chained := of.(*ast.CallExpr)
+	switch {
+	case step == "":
+		w.walk(call.Fun, depth)
+	case chained && journals(w.info.TypeOf(of)): // restate.ObjectSend(...).Send(...) is one step
+		for _, arg := range client.Args {
+			w.walk(arg, depth)
+		}
+	case of != nil:
+		w.walk(of, depth)
+	}
+	for _, arg := range call.Args {
+		if step == "" || !isFunction(arg) {
+			w.walk(arg, depth)
+		}
+	}
+	if step != "" {
+		w.add(depth, step)
+	}
+}
+
+// receiver is x of x.f(...).
+func receiver(call *ast.CallExpr) ast.Expr {
+	if fun, ok := unindexed(call.Fun).(*ast.SelectorExpr); ok {
+		return fun.X
+	}
+	return nil
+}
+
 func isFunction(e ast.Expr) bool { _, ok := e.(*ast.FuncLit); return ok }
 
 // step is what a call adds to the journal, written as in the code but for the functions it is given,
-// or "" when it adds nothing. inside says that those functions run in the step, not in the handler.
-func (w *walker) step(call *ast.CallExpr) (step string, inside bool) {
-	if len(call.Args) == 0 {
-		return "", false
+// or "" when it adds nothing. It is one that takes the handler's context, or a method of what such a
+// call of Restate's gave back: ObjectSend(...) makes only the client, and its Send is the step.
+func (w *walker) step(call *ast.CallExpr) string {
+	if w.info.Types[call.Fun].IsType() {
+		return ""
 	}
-	first, ok := call.Args[0].(*ast.Ident)
-	if !ok || first.Name != w.ctx {
-		return "", false
+	if takesContext(w.info.TypeOf(call.Fun)) {
+		name := w.source(unindexed(call.Fun))
+		if name == "restate.Key" { // read from the request, not journaled
+			return ""
+		}
+		if f := w.declared(unindexed(call.Fun)); f != nil && f.Pkg().Name() == "flows" {
+			name = nameOf(f)
+		}
+		return name + w.said(call)
 	}
-	name, ours := "", false
-	switch fun := unindexed(call.Fun).(type) {
+	of := receiver(call)
+	if of == nil || !journals(w.info.TypeOf(of)) {
+		return ""
+	}
+	name := w.source(of)
+	if chained, ok := of.(*ast.CallExpr); ok {
+		name = w.step(chained)
+	}
+	if name == "" {
+		return ""
+	}
+	return name + "." + unindexed(call.Fun).(*ast.SelectorExpr).Sel.Name + w.said(call)
+}
+
+// declared is the function that a name stands for, or nil when it is a variable or anything else.
+func (w *walker) declared(e ast.Expr) *types.Func {
+	switch at := e.(type) {
 	case *ast.Ident:
-		name, ours = fun.Name, w.takes[fun.Name]
+		f, _ := w.info.Uses[at].(*types.Func)
+		return f
 	case *ast.SelectorExpr:
-		name, ours = fun.Sel.Name, w.takes[fun.Sel.Name]
-		if from, ok := fun.X.(*ast.Ident); ok && from.Name == "restate" {
-			if name == "Key" {
-				return "", false // read from the request, not journaled
-			}
-			name, ours = "restate."+name, true
-		}
+		return w.declared(at.Sel)
 	}
-	if !ours {
-		return "", false
-	}
+	return nil
+}
+
+// said is the arguments of a step, less the context.
+func (w *walker) said(call *ast.CallExpr) string {
 	said := []string{}
-	for _, arg := range call.Args[1:] {
-		if text := w.source(arg); !isFunction(arg) && !(strings.HasPrefix(text, "restate.With") && !strings.HasPrefix(text, "restate.WithName")) {
-			said = append(said, text) // how often a step is tried isn't journaled, its name is
+	for _, arg := range call.Args {
+		text := w.source(arg)
+		if isContext(w.info.TypeOf(arg)) || isFunction(arg) ||
+			(strings.HasPrefix(text, "restate.With") && !strings.HasPrefix(text, "restate.WithName")) {
+			continue // how often a step is tried isn't journaled, its name is
 		}
+		said = append(said, text)
+		ast.Inspect(arg, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.SelectorExpr:
+				w.value(n, n.Sel)
+				return false
+			case *ast.Ident:
+				w.value(n, n)
+			}
+			return true
+		})
 	}
-	return fmt.Sprintf("%s(%s)", name, strings.Join(said, ", ")), true
+	return "(" + strings.Join(said, ", ") + ")"
+}
+
+// value keeps the value of a constant that a step names.
+func (w *walker) value(as ast.Expr, name *ast.Ident) {
+	if constant, ok := w.info.Uses[name].(*types.Const); ok && constant.Pkg() != nil {
+		w.constants[w.source(as)] = constant.Val().ExactString()
+	}
 }
 
 // unindexed is f of f[T].
