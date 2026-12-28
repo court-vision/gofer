@@ -31,6 +31,11 @@ type Config struct {
 	Heartbeat time.Duration
 	Life      time.Duration
 
+	// MetricsURL and MetricsToken: the metrics proxy (METRICS_URL, METRICS_TOKEN).
+	// Without them nothing is measured.
+	MetricsURL   string
+	MetricsToken string
+
 	LogLevel string
 	LogJSON  bool
 }
@@ -77,8 +82,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Buffer:     num("LIVE_WIRE_BUFFER", 64),
 		Heartbeat:  dur("LIVE_WIRE_HEARTBEAT", 20*time.Second),
 		Life:       dur("LIVE_WIRE_STREAM_LIFE", 10*time.Minute),
-		LogLevel:   get("LOG_LEVEL", "info"),
-		LogJSON:    jsonLogs,
+		MetricsURL: get("METRICS_URL", ""), MetricsToken: get("METRICS_TOKEN", ""),
+		LogLevel: get("LOG_LEVEL", "info"),
+		LogJSON:  jsonLogs,
 	}
 	if c.Token == "" {
 		return c, errors.New("LIVE_WIRE_TOKEN is required: it is what the clock sends with each sheet")

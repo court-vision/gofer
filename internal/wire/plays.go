@@ -35,8 +35,9 @@ func ParsePlays(body []byte) ([]dataplatform.PlaysChange, error) {
 
 // PublishedPlays is what one batch of changes did.
 type PublishedPlays struct {
-	Sent  int // frames queued, over every stream
-	Bytes int // the frames' size, each once
+	Sent  int   // frames queued, over every stream
+	Each  []int // the same, for each change
+	Bytes int   // the frames' size, each once
 }
 
 // PublishPlays sends each change to the streams that take its game, one event
@@ -52,7 +53,9 @@ func (h *Hub) PublishPlays(changes []dataplatform.PlaysChange) PublishedPlays {
 		h.seq++
 		f := frame(h.seq, "plays", data)
 		out.Bytes += len(f)
-		out.Sent += h.send(f, func(t Topics) bool { return t.playsOf(c.GameID) })
+		sent := h.send(f, func(t Topics) bool { return t.playsOf(c.GameID) })
+		out.Sent += sent
+		out.Each = append(out.Each, sent)
 	}
 	return out
 }

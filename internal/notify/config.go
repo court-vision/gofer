@@ -27,6 +27,10 @@ type Config struct {
 	// so the one the backend has.
 	VAPID   VAPIDKey
 	Subject string
+	// MetricsURL and MetricsToken: the metrics proxy (METRICS_URL, METRICS_TOKEN).
+	// Without them nothing is measured.
+	MetricsURL   string
+	MetricsToken string
 
 	LogLevel string
 	LogJSON  bool
@@ -48,8 +52,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		ResendKey:   get("RESEND_API_KEY", ""),
 		From:        get("NOTIFICATION_FROM_EMAIL", "alerts@courtvision.dev"),
 		Subject:     get("VAPID_SUBJECT", "https://www.courtvision.dev"),
-		LogLevel:    get("LOG_LEVEL", "info"),
-		LogJSON:     get("LOG_JSON", "true") != "false",
+		MetricsURL:  get("METRICS_URL", ""), MetricsToken: get("METRICS_TOKEN", ""),
+		LogLevel: get("LOG_LEVEL", "info"),
+		LogJSON:  get("LOG_JSON", "true") != "false",
 	}
 	for _, need := range []struct{ key, value string }{
 		{"NOTIFIER_TOKEN", c.Token},
