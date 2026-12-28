@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/rs/zerolog"
 )
 
@@ -99,6 +100,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 // Round asks every service at once, and says what has changed. An error is one of Run's:
 // what Discord didn't take for any other reason is said again after the next round.
 func (w *Watcher) Round(ctx context.Context) error {
+	metrics.Hardware() // the others look when they are asked, and nobody asks this one every minute
 	answers := make([]answer, len(w.services))
 	var asked sync.WaitGroup
 	for i, s := range w.services {
