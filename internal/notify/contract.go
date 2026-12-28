@@ -226,7 +226,7 @@ func newAPI(mux *http.ServeMux, token, publicKey string, send sendFunc) huma.API
 		}
 	})
 	huma.Register(api, huma.Operation{
-		OperationID: "push-key",
+		OperationID: "push_key",
 		Method:      http.MethodGet,
 		Path:        "/v1/push-key",
 		Description: "The key a browser subscribes to pushes with. Every device's subscription is tied to it, so it stays the same for as long as the service has the same private key.",
