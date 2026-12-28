@@ -98,6 +98,9 @@ func (l League) Refresh(ctx restate.ObjectContext, asked backend.RefreshLeague) 
 	if held == nil || asked.Until.After(*held) {
 		restate.Set(ctx, openKey, asked.Until)
 	}
+	if err := l.timer().takeOver(ctx); err != nil {
+		return backend.Told{}, err
+	}
 	answer, failed := l.looker().now(ctx, &asked.AskedAt)
 	if failed != nil || answer == nil {
 		return backend.Told{}, failed

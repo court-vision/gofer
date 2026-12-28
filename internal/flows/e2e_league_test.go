@@ -11,6 +11,8 @@ import (
 
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
+
+	"gofer/internal/ingress"
 )
 
 func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
@@ -103,11 +105,34 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	if told := refresh(time.Now(), until); told.DueAt != nil {
 		t.Fatalf("told = %+v", told)
 	}
-	if s := state(); s["missed"] != "1" || s["mark"] != `"m2"` || dueIn(s) > time.Minute {
+	if s := state(); s["missed"] != "1" || s["mark"] != `"m2"` || dueIn(s) <= 0 || dueIn(s) > time.Minute {
 		t.Fatalf("held = %+v", s)
 	}
+	// One an operator cancels stops the league, as a cancelled fire does: it had taken the place of the look
+	// held, so nothing still fires. The next page's look starts it again
+	hang, answer = held(t)
+	platform.answers(path, after{hang, http.StatusServiceUnavailable}, dataplatform.LookAnswer{Did: "nothing has changed", DueAt: soon(time.Hour)})
+	ended := make(chan int, 1)
+	raw, _ := json.Marshal(backend.RefreshLeague{AskedAt: time.Now().UTC(), Until: until})
+	go func() {
+		status, _ := sendTo(t, backend.LeagueObject, key, backend.LeagueRefreshCommand, raw, "",
+			ingress.SignCommand(testToken, backend.LeagueObject, key, backend.LeagueRefreshCommand, raw))
+		ended <- status
+	}()
+	waitUntil(t, "a look for the page, with none held", func() bool { return len(looks()) == 1 && state()["timer"] == "" })
+	cancelInvocation(t, underWay(t, backend.LeagueObject, key, backend.LeagueRefreshCommand))
+	time.Sleep(time.Second)
+	answer()
+	if status := <-ended; status != http.StatusConflict {
+		t.Fatalf("a cancelled refresh answered %d", status)
+	}
+	waitUntil(t, "the league stopped", func() bool { s := state(); return s["stopped"] == "true" && s["timer"] == "" })
+	if told := refresh(time.Now(), until); told.DueAt == nil {
+		t.Fatal("a stopped league wasn't looked at")
+	}
+	waitUntil(t, "it going again", func() bool { s := state(); return s["stopped"] == "" && dueIn(s) > 50*time.Minute })
 
-	raw, _ := json.Marshal(backend.OpenLeague{Until: until})
+	raw, _ = json.Marshal(backend.OpenLeague{Until: until})
 	for _, command := range backend.LeagueCommands {
 		if status, out := sendTo(t, backend.LeagueObject, key, command, raw, "", ""); status != http.StatusUnauthorized {
 			t.Fatalf("unsigned %s: %d %s", command, status, out)

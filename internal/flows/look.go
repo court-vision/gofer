@@ -78,7 +78,8 @@ func (l looker) run(ctx restate.ObjectContext) (answered bool, err error) {
 }
 
 // now looks with what the object keeps for it, whether its timer came due or somebody
-// has been waiting for it since askedAt, and times the next look in place of any held.
+// has been waiting for it since askedAt, and times the next look. The object holds no
+// timer by then: the caller has let go of it.
 // The answer is nil when there was none: that look is timed again, with the mark as it was.
 func (l looker) now(ctx restate.ObjectContext, askedAt *time.Time) (_ *dataplatform.LookAnswer, err error) {
 	ask := dataplatform.Look{AskedAt: askedAt}

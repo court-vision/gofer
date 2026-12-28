@@ -111,6 +111,7 @@ League.Refresh
   restate.Get(openKey)
   if
     restate.Set(openKey, asked.Until)
+  timer.takeOver()
   looker.now(&asked.AskedAt)
 
 Night.Fire
@@ -326,6 +327,13 @@ timer.next
 timer.now
   restate.Run(restate.WithName("at"))
   timer.hold(at)
+
+timer.takeOver
+  restate.Get(timerKey)
+  if
+    restate.CancelInvocation(held)
+  restate.Clear(timerKey)
+  restate.Clear(stoppedKey)
 
 timer.told
   timer.now()

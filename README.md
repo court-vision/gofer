@@ -758,8 +758,9 @@ stores what has in our one copy of the league (`usr.league_copies`), and says wh
 decide; the object holds the timer, its own notes on the last check of the copy (the mark), and until when somebody has
 the league open.
 
-- **A page that draws from the copy** makes sure of it first (`refresh`). Its look asks ESPN only about what the page needs
-  and leaves the days after the next to another, which is due at once. The page waits two seconds at most, then reads ESPN itself.
+- **A page that draws from the copy** makes sure of it first (`refresh`). Its look takes the place of the one the league was
+  waiting for, asks ESPN only about what the page needs, and leaves the days after the next to another, which is due at
+  once. The page waits two seconds at most, then reads ESPN itself.
 - **A league that nobody has opened yet** gets its first time from the list that is read when this service starts and once
   each day has turned (`Timers/game-nights`).
 - **Not reported** as runs of a job: an open league is asked about six times a minute. The data platform logs each league
