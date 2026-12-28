@@ -372,13 +372,15 @@ func TestConfig(t *testing.T) {
 		"LIVE_WIRE_MAX_STREAMS": "-1",
 		"LIVE_WIRE_HEARTBEAT":   "15s",
 		"LOG_JSON":              "false",
+		"METRICS_URL":           "http://proxy",
+		"METRICS_TOKEN":         "shown",
 	}
 	c, err := LoadConfig(func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Port != "9000" || c.MaxStreams != 2000 || c.MaxPerAddr != 8 || c.Heartbeat != 15*time.Second ||
-		c.Life != 10*time.Minute || c.LogJSON || strings.Join(c.Origins, " ") != "https://www.courtvision.dev https://preview.example" {
+		c.Life != 10*time.Minute || c.LogJSON || c.MetricsURL != "http://proxy" || c.MetricsToken != "shown" || strings.Join(c.Origins, " ") != "https://www.courtvision.dev https://preview.example" {
 		t.Fatalf("config: %+v", c)
 	}
 }

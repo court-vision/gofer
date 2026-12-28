@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"github.com/court-vision/moxie/clients/go/metrics"
 )
 
 const (
@@ -20,7 +22,7 @@ const (
 
 // NewHandler serves the call, to who has the token, and GET /health, to anybody. The
 // service is healthy once it can reach the owners with the database down (ready, which
-// is Sender.KnowOwners), and stays so when the database goes.
+// is Sender.KnowOwners), and stays so when the database goes. Each call is timed.
 func NewHandler(token string, send sendFunc, ready func(context.Context) bool) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -39,5 +41,5 @@ func NewHandler(token string, send sendFunc, ready func(context.Context) bool) h
 		defer cancel()
 		return send(ctx, n)
 	})
-	return mux
+	return metrics.Requests(mux)
 }
