@@ -39,13 +39,9 @@ type Config struct {
 	Sources bool
 	// LEAGUES_IN_FLOWS: true once our copy of each fantasy league is kept (League). It needs
 	// the game nights, whose list of timers the leagues' are on.
-	Leagues bool
-	// HEARTBEAT_URL: an outside monitor's, pinged once the data platform has the report of a
-	// source that was read (reporter.SetHeartbeat). The clock's own is pinged by the jobs it
-	// still runs itself.
-	HeartbeatURL string
-	LogLevel     string
-	LogJSON      bool
+	Leagues  bool
+	LogLevel string
+	LogJSON  bool
 }
 
 // LoadConfig reads the settings with getenv (os.Getenv in main).
@@ -64,7 +60,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		FeaturesToken:   getenv("FEATURES_TOKEN"),
 		MetricsURL:      getenv("METRICS_URL"),
 		MetricsToken:    getenv("METRICS_TOKEN"),
-		HeartbeatURL:    getenv("HEARTBEAT_URL"),
 	}
 	keys := strings.TrimSpace(getenv("RESTATE_IDENTITY_KEYS"))
 	if strings.EqualFold(keys, "off") {

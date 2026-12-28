@@ -18,6 +18,7 @@ import (
 	"gofer/internal/flows"
 	"gofer/internal/ingress"
 	"gofer/internal/logger"
+	"gofer/internal/working"
 
 	"github.com/restatedev/sdk-go/server"
 )
@@ -58,6 +59,14 @@ func main() {
 	handler, err := endpoint.Handler()
 	if err != nil {
 		log.Fatal().Err(err).Msg("flows handler")
+	}
+	if services.LastRead != nil {
+		// For the watcher, unsigned like Railway's health check: 503 once no source has been
+		// read for a while, which /health doesn't tell.
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /working", working.Handler(services.LastRead))
+		mux.Handle("/", handler)
+		handler = mux.ServeHTTP
 	}
 	srv := flows.HTTPServer("[::]:"+cfg.Port, handler)
 
