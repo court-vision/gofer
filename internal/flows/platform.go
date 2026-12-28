@@ -9,6 +9,7 @@ import (
 	"gofer/internal/reporter"
 
 	"github.com/court-vision/typestry/go/dataplatform"
+	"github.com/court-vision/typestry/go/features"
 )
 
 // DataPlatform is the data platform's step routes, with the pipeline token: the
@@ -97,7 +98,8 @@ type rerun struct {
 // the new state is published. The answer isn't in the envelope the other
 // services share, so it is read as it came.
 func (f *Features) Rerun(ctx context.Context) (rerun, error) {
-	raw, err := f.as("engine-rerun").send(ctx, quickTimeout, "/v1/rerun", map[string]string{"trigger": "flow"}, nil) // for its log
+	why := "flow" // for its log
+	raw, err := f.as("engine-rerun").send(ctx, quickTimeout, features.RerunPath(), features.RerunRequest{Trigger: &why}, nil)
 	if err != nil {
 		return rerun{}, err
 	}

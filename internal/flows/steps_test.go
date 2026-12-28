@@ -121,7 +121,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	others.answers(backend.AnswerLateScratchPath(), backend.ScratchAnswer{Outcome: backend.ScratchOutcomeAnswered})
 	others.answers(backend.LookAtTeamPath("7"), backend.TeamAnswer{Did: "nothing due"})
 	others.answers(backend.SaveSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
-	others.answers("/v1/rerun", bare(`{"refreshed":{"outcome":"rerun","players":3}}`))
+	others.answers("/v1/rerun", bare(`{"new_prices":true}`))
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
 	others.answers(backend.RunAsksPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeLooked})
 	others.answers(backend.RedactOldQuestionsPath(), backend.RetentionAnswer{Redacted: 1, DueAt: time.Now()})
@@ -196,7 +196,7 @@ func TestAnAnswerThatCantBeReadIsAFailedRun(t *testing.T) {
 	platform.answers(jobRuns, struct{}{})
 	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), nil) // {"data": null}
 	platform.answers(dataplatform.LookAtMorningPath("2026-12-23"), bare("<html>"))
-	platform.answers("/v1/rerun", cutOff(`{"refreshed":`))
+	platform.answers("/v1/rerun", cutOff(`{"new_prices":`))
 
 	if _, err := services.DataPlatform.LookAtNight(t.Context(), "2026-12-22", dataplatform.Look{}); err == nil || restate.IsTerminalError(err) {
 		t.Fatalf("no data = %v", err)
@@ -266,8 +266,8 @@ func TestARerunsAnswer(t *testing.T) {
 	srv := httptest.NewServer(engine)
 	defer srv.Close()
 	f := NewFeatures(srv.URL, "features", nil)
-	for said, prices := range map[string]bool{`{"refreshed":{"outcome":"morning"}}`: true, `{"refreshed":{"outcome":"unchanged"}}`: false,
-		`{"skipped":"engine off","events":0}`: false} {
+	for said, prices := range map[string]bool{`{"new_prices":true,"refreshed":{"outcome":"morning"}}`: true,
+		`{"new_prices":false,"refreshed":{"outcome":"unchanged"}}`: false, `{"new_prices":false,"skipped":"engine off","events":0}`: false} {
 		engine.answers("/v1/rerun", bare(said))
 		if ran, err := f.Rerun(context.Background()); err != nil || ran.NewPrices != prices || ran.Said != said {
 			t.Fatalf("%s = %+v, %v", said, ran, err)
