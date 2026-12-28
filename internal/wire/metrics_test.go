@@ -61,25 +61,27 @@ func TestAChangeIsMeasuredByItsAgeWhenItGoesOut(t *testing.T) {
 		}
 		resp.Body.Close()
 	}
-	plays := func(final bool, happened ...string) {
-		t.Helper()
+	change := func(game string, final bool, happened ...string) string {
 		var all []string
 		for i, at := range happened {
 			all = append(all, fmt.Sprintf(`{"play_id":%d,"happened_at":%q}`, i, at))
 		}
-		send("/v1/plays", playsBody(fmt.Sprintf(`{"game_id":"0022600400","game_date":"2026-12-11","rev":1,"final":%t,"plays":[%s],"gone":[]}`,
-			final, strings.Join(all, ","))))
+		return fmt.Sprintf(`{"game_id":%q,"game_date":"2026-12-11","rev":1,"final":%t,"plays":[%s],"gone":[]}`,
+			game, final, strings.Join(all, ","))
 	}
+	const wembys = "0022600400"
 
 	send("/v1/sheet", night) // nobody is there to get it
-	plays(false, "2026-12-12T01:29:30Z")
-	_, r := w.openOn(t, "?topics=sheet,plays", "")
+	send("/v1/plays", playsBody(change(wembys, false, "2026-12-12T01:29:30Z")))
+	_, r := w.openOn(t, "?topics=sheet,plays:"+wembys, "")
 	r.next(t)
 	send("/v1/sheet", night) // nothing in it is new
 	send("/v1/sheet", edit(t, `"pts": 22`, `"pts": 24`))
-	plays(false, "2026-12-12T01:29:52Z", "2026-12-12T01:29:56Z")
-	plays(false, "2026-12-12T01:29:40Z") // a correction of an old one
-	plays(true, "2026-12-12T01:30:09Z")  // by a clock ahead of ours
+	send("/v1/plays", playsBody(
+		change("0022600401", false, "2026-12-12T01:29:50Z"), // nobody follows that game
+		change(wembys, false, "2026-12-12T01:29:52Z", "2026-12-12T01:29:56Z")))
+	send("/v1/plays", playsBody(change(wembys, false, "2026-12-12T01:29:40Z"))) // a correction of an old one
+	send("/v1/plays", playsBody(change(wembys, true, "2026-12-12T01:30:09Z")))  // by a clock ahead of ours
 
 	want(t, measured(t, points, "wire.push", 3), "ok sheet 750", "ok plays 5000", "ok plays 0")
 	want(t, measured(t, points, "api.request", 8), "ok POST /v1/sheet 200", "ok POST /v1/plays 200", "ok GET /v1/live/stream 200",

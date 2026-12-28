@@ -236,12 +236,12 @@ func (s *Server) plays(w http.ResponseWriter, r *http.Request) {
 	}
 	p := s.hub.PublishPlays(changes)
 	plays := 0
-	for _, c := range changes {
+	for i, c := range changes {
 		plays += len(c.Plays)
 		s.playsMu.Lock()
 		happened, isNew := s.newest.played(c)
 		s.playsMu.Unlock()
-		if isNew && p.Sent > 0 {
+		if isNew && p.Each[i] > 0 {
 			pushes.OK(metrics.On("plays"), metrics.Took(max(0, s.now().Sub(happened))))
 		}
 	}
