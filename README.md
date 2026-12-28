@@ -592,8 +592,14 @@ the next deploy of this service does by itself, and so does the next turn of the
 served (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
 
 Deploys: an invocation can outlive a deploy (the write retries for up to six hours), and Restate retries it
-at the same address, so it replays its journal on the new build. A change to the order, names or inputs of
-a handler's steps is a new handler under a new name, with the old one kept until nothing in flight uses it.
+at the same address, so it replays its journal on the new build. It has to come to the same steps there, in the same
+order. So a change to what a handler that is live does is a new handler under a new name, with the old one kept until
+nothing in flight uses it: another step, order, name or input, a step taken under another condition, a return before
+one, or another function that serves the name. Such a pull request goes in at any hour. Where nothing can be in flight
+for long, the handler may be changed in place instead, and that pull request waits: not from 3 to 7 AM ET, nor in the
+hour before the first tip-off, and look in Restate's UI for calls that are running or trying again.
+`internal/flows/testdata/journal.txt` lists each handler's steps and the function that serves it, and a test fails when
+the code has others. It doesn't see a condition or a return that changed: that is for you to notice.
 A switch (`SOURCES_IN_FLOWS`, `LEAGUES_IN_FLOWS`) decides which of the times in an answer are sent on, so a `fire` that
 the deploy flipping one stops in the few milliseconds between its answer and its sends no longer matches its journal
 either. Restate then shows it failing with RT0016 again and again: kill it there. A list is asked for again as this
