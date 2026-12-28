@@ -12,7 +12,7 @@ import (
 // since the account's own reach every team of theirs.
 //
 // save is one step, the backend's write, and then each object whose time the settings
-// decide is told to look again (the calendar's pre-game, a team's check-ins). The object
+// decide is told to look again (the user's teams). The object
 // keeps nothing. A save is good until its caller stops waiting: past that nothing is
 // tried again, the answer is late, and the backend writes the settings itself. It does that for
 // any save not answered with saved or refused, so settings never depend on this service.

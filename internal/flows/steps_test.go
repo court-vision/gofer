@@ -55,7 +55,7 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 // Each object serves every command our services send it, and what the flows send
 // each other: no more and no fewer, since registration waits for exactly these.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
-	for leagues, count := range map[bool]int{false: 14, true: 15} {
+	for leagues, count := range map[bool]int{false: 15, true: 16} {
 		services := Connect(Config{Leagues: leagues}, zerolog.Nop())
 		served := map[string][]string{}
 		for _, def := range services.Objects() {
@@ -120,6 +120,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	platform.answers(dataplatform.LookAtLeaguePath("3"), dataplatform.LookAnswer{Did: "nothing has changed"})
 	others.answers(backend.AnswerLateScratchPath(), backend.ScratchAnswer{Outcome: backend.ScratchOutcomeAnswered})
 	others.answers(backend.LookAtTeamPath("7"), backend.TeamAnswer{Did: "nothing due"})
+	others.answers(backend.TakeFactsPath(), backend.FactsAnswer{Did: "2 teams"})
 	others.answers(backend.SaveSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
 	others.answers("/v1/rerun", bare(`{"new_prices":true}`))
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
@@ -162,6 +163,9 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	}
 	_, _ = services.Backend.AnswerLateScratch(ctx, backend.ScratchedPlayer{})
 	_, _ = services.Backend.LookAtTeam(ctx, "7", backend.LookAtTeam{})
+	if took, err := services.Backend.TakeFacts(ctx, backend.CameIn{}); err != nil || took.Did != "2 teams" {
+		t.Fatalf("what came in = %+v, %v", took, err)
+	}
 	if ran, err := services.Backend.RunCheckin(ctx, "31", backend.RunCheckin{}); err != nil || ran.Outcome != backend.CheckinOutcomeDone {
 		t.Fatalf("the check-in = %+v, %v", ran, err)
 	}
@@ -173,7 +177,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		"night-prices": "success 200", "engine-rerun": "success 200", "scheduled-pickups": "success 200", "stream-lanes": "success 200",
 		"dime-asks": "success 200", "question-retention": "success 200", "availability": "success 200", "news": "success 200",
 		"player-profiles": "success 200", "schedule-sync": "success 200", "news-claims": "failure 503", "late-scratch": "success 200",
-		"dime-checkins": "success 200", "metrics-clean-up": "success 200", "metrics-morning": "failure 200"}
+		"team-looks": "success 200", "came-in": "success 200", "dime-checkins": "success 200", "metrics-clean-up": "success 200", "metrics-morning": "failure 200"}
 	var got map[string]string
 	for range 100 {
 		if got = reported(t, platform); len(got) == len(want) {
@@ -185,9 +189,8 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		t.Fatalf("reported %v\nwant %v", got, want)
 	}
 	time.Sleep(50 * time.Millisecond)
-	// A check-in's own run stands under the same name as the look that starts one
-	if n := len(platform.askedOf(jobRuns)); n != len(want)+1 {
-		t.Fatalf("%d reports, want %d", n, len(want)+1)
+	if n := len(platform.askedOf(jobRuns)); n != len(want) {
+		t.Fatalf("%d reports, want %d", n, len(want))
 	}
 }
 

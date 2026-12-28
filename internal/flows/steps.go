@@ -33,7 +33,7 @@ const (
 	sourceTimeout   = 5 * time.Minute  // a read of an outside source, its slowest (sourceRuns has each one's own)
 	newsTimeout     = 4 * time.Minute  // a read of the feeds; the news reader's run, a few requests to an outside model
 	scratchTimeout  = 9 * time.Minute  // a late scratch reads, and may write, the board of every team that wants it
-	teamTimeout     = 2 * time.Minute  // a look at a team Dime runs: a check-in is begun, not waited for
+	teamTimeout     = 6 * time.Minute  // a look at a team: its daily actions and its lineup, each of which reads and writes ESPN's board
 	checkinTimeout  = 8 * time.Minute  // a check-in: the backend's own limit is 6 minutes, and a second call waits for the first
 	checkinPatience = 20 * time.Minute // how long a check-in is asked again: a little past when the backend counts it as dead
 	leagueTimeout   = 2 * time.Minute  // a look at a league: half a second as a rule, unless ESPN keeps us waiting
@@ -247,21 +247,35 @@ func (b *Backend) AnswerLateScratch(ctx context.Context, change backend.Scratche
 	return post[backend.ScratchAnswer](ctx, b.as("late-scratch"), scratchTimeout, backend.AnswerLateScratchPath(), change)
 }
 
-// LookAtTeam records what a team heard and starts its check-in, if one is due.
+// LookAtTeam does what is due on a team (its daily actions, its lineup, one of Dime's
+// check-ins) and records what it heard.
 func (b *Backend) LookAtTeam(ctx context.Context, teamID string, heard backend.LookAtTeam) (backend.TeamAnswer, error) {
-	return post[backend.TeamAnswer](ctx, b.as("dime-checkins"), teamTimeout, backend.LookAtTeamPath(teamID), heard)
+	return post[backend.TeamAnswer](ctx, b.as("team-looks"), teamTimeout, backend.LookAtTeamPath(teamID), heard)
 }
 
-// RunCheckin runs a check-in the backend has claimed, to its end. Its run stands under the
-// same name as the looks that start one, once, however often it is asked. The backend knows
-// every check-in it is asked for, so a 404 is a build from before this route, still
-// answering while a deploy hands over: asked again, like one that doesn't answer.
-func (b *Backend) RunCheckin(ctx context.Context, checkinID string, cmd backend.RunCheckin) (backend.CheckinAnswer, error) {
-	answer, err := post[backend.CheckinAnswer](ctx, b.toItsEnd("dime-checkins"), checkinTimeout, backend.RunCheckinPath(checkinID), cmd)
+// TakeFacts says whose teams what came in is about. Asked until it is answered, it is one run.
+func (b *Backend) TakeFacts(ctx context.Context, came backend.CameIn) (backend.FactsAnswer, error) {
+	return sinceThisRoute(post[backend.FactsAnswer](ctx, b.toItsEnd(factsJob), quickTimeout, backend.TakeFactsPath(), came))
+}
+
+// FactsGivenUp reports what came in that the backend didn't answer for, first asked at start.
+func (b *Backend) FactsGivenUp(start time.Time, err error) { b.toItsEnd(factsJob).gaveUp(start, err) }
+
+const factsJob = "came-in"
+
+// sinceThisRoute reads a 404 of a route that refuses nothing it is asked as a build from before the
+// route, still answering while a deploy hands over: asked again, like one that doesn't answer.
+func sinceThisRoute[A any](answer A, err error) (A, error) {
 	if refused := restate.AsTerminalError(err); refused != nil && refused.Code() == http.StatusNotFound {
 		err = errors.New(refused.Error())
 	}
 	return answer, err
+}
+
+// RunCheckin runs a check-in the backend has claimed, to its end: one run, however often it is
+// asked. The backend knows every check-in it is asked for.
+func (b *Backend) RunCheckin(ctx context.Context, checkinID string, cmd backend.RunCheckin) (backend.CheckinAnswer, error) {
+	return sinceThisRoute(post[backend.CheckinAnswer](ctx, b.toItsEnd("dime-checkins"), checkinTimeout, backend.RunCheckinPath(checkinID), cmd))
 }
 
 // CheckinGivenUp reports a check-in whose last call began at start and that no call ran to its end.

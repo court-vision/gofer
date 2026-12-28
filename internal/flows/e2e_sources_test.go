@@ -202,12 +202,30 @@ func teamEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 	verdict := func(player dataplatform.NBAPlayerID) dataplatform.VerdictKey {
 		return dataplatform.VerdictKey{PlayerID: player, GameDate: "2026-12-25"}
 	}
+	// The first and the last look say what came in, and the backend whose it is; the one between is
+	// a data platform's that says whose it is itself
 	heard := func(verdicts []dataplatform.VerdictKey, news ...dataplatform.NewsItemID) dataplatform.LookAnswer {
 		return dataplatform.LookAnswer{Did: "stored", Heard: []dataplatform.Heard{{TeamID: dataplatform.TeamID(team), Verdicts: verdicts, News: news}}}
 	}
+	cameIn := func(verdicts []dataplatform.VerdictKey, news ...dataplatform.NewsItemID) dataplatform.LookAnswer {
+		return dataplatform.LookAnswer{Did: "stored", CameIn: &dataplatform.CameIn{Verdicts: verdicts, News: news}}
+	}
+	theirs := func(verdicts []backend.VerdictKey, news ...backend.NewsItemID) backend.FactsAnswer {
+		return backend.FactsAnswer{Did: "one team", Timed: []backend.Timer{},
+			Heard: []backend.HeardByTeam{{TeamID: backend.TeamID(team), Heard: backend.LookAtTeam{Verdicts: verdicts, News: news}}}}
+	}
+	facts := func() []string { return fake.askedOf(backend.TakeFactsPath()) }
 	until, answer := held(t)
-	platform.answers(source, heard([]dataplatform.VerdictKey{verdict(1)}, 11),
-		heard([]dataplatform.VerdictKey{verdict(1), verdict(2)}, 12), heard(nil, 12, 13))
+	platform.answers(source, cameIn([]dataplatform.VerdictKey{verdict(1)}, 11, 90),
+		heard([]dataplatform.VerdictKey{verdict(1), verdict(2)}, 12), cameIn(nil, 12, 13),
+		dataplatform.LookAnswer{Did: "the schedule moved", CameIn: &dataplatform.CameIn{ScheduleMoved: true}})
+	later, _ := teamID()
+	fake.answers(backend.TakeFactsPath(),
+		http.StatusNotFound, // a build from before the route, which a deploy leaves up for a moment
+		theirs([]backend.VerdictKey{{PlayerID: 1, GameDate: "2026-12-25"}}, 11),
+		theirs([]backend.VerdictKey{}, 12, 13),
+		backend.FactsAnswer{Did: "one team looks again", Heard: []backend.HeardByTeam{},
+			Timed: []backend.Timer{{Object: backend.TimedObjectTeam, Key: later, DueAt: *soon(time.Hour)}}})
 	fake.answers(path,
 		after{until, backend.TeamAnswer{Did: "recorded 2 events", DueAt: soon(time.Hour)}},
 		http.StatusServiceUnavailable,
@@ -220,6 +238,7 @@ func teamEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 		tick(t, ingress.SourceProfiles)
 		waitUntil(t, "the source read", func() bool { return len(platform.askedOf(source)) == n+2 })
 	}
+	waitUntil(t, "the backend asked whose it is", func() bool { return len(facts()) == 3 })
 	time.Sleep(500 * time.Millisecond)
 	answer()
 	waitUntil(t, "a look with what came during the first, and its retry", func() bool { return asked() == 3 })
@@ -238,6 +257,18 @@ func teamEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 		`{"verdicts":[],"news":[]}`,
 	}; !slices.Equal(got, want) {
 		t.Fatalf("looked with\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	// The schedule moves: the teams whose times rest on it are given theirs
+	tick(t, ingress.SourceProfiles)
+	waitUntil(t, "a team's time", func() bool { return dueIn(stateOf(t, backend.TeamObject, later)) > 50*time.Minute })
+	if got, want := facts(), []string{
+		`{"verdicts":[{"player_id":1,"game_date":"2026-12-25"}],"news":[11,90],"schedule_moved":false}`,
+		`{"verdicts":[{"player_id":1,"game_date":"2026-12-25"}],"news":[11,90],"schedule_moved":false}`,
+		`{"verdicts":[],"news":[12,13],"schedule_moved":false}`,
+		`{"verdicts":[],"news":[],"schedule_moved":true}`,
+	}; !slices.Equal(got, want) {
+		t.Fatalf("asked whose\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
 	raw, _ := json.Marshal(backend.Look{Why: "?"})

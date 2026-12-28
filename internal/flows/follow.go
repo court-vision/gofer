@@ -12,7 +12,7 @@ import (
 
 // giveTime gives an object its time (timer.Time). The services that answer the steps
 // name the object: one this build doesn't have, or that takes no time, is only logged.
-func giveTime(ctx restate.ObjectContext, object, key string, at time.Time) {
+func giveTime(ctx restate.Context, object, key string, at time.Time) {
 	if !takesTime(object) {
 		ctx.Log().Error("a time was given to an object this build doesn't have", "object", object, "key", key)
 		return
@@ -23,8 +23,9 @@ func giveTime(ctx restate.ObjectContext, object, key string, at time.Time) {
 func takesTime(object string) bool { return slices.Contains(Handlers[object], timeHandler) }
 
 // follow does what a look of the data platform's calls for elsewhere: the engine
-// prices again, and each object named hears its time, its late scratch or what came in
-// about its players. The caller times the object's own next look after that.
+// prices again, each object named hears its time or its late scratch, and the backend is
+// asked whose teams the rest is about (Facts). The caller times the object's own next look
+// after that.
 func follow(ctx restate.ObjectContext, object string, answer dataplatform.LookAnswer) {
 	if answer.Reprice {
 		poke(ctx, object+" "+restate.Key(ctx)+": "+answer.Did)
@@ -36,8 +37,12 @@ func follow(ctx restate.ObjectContext, object string, answer dataplatform.LookAn
 		key := change.GameDate + "-" + strconv.Itoa(int(change.PlayerID))
 		restate.ObjectSend(ctx, LateScratchObject, key, changedHandler).Send(scratched(change))
 	}
+	// From a data platform that still says itself whose players they are
 	for _, heard := range answer.Heard {
 		restate.ObjectSend(ctx, backend.TeamObject, strconv.Itoa(int(heard.TeamID)), hearHandler).Send(heardOf(heard))
+	}
+	if answer.CameIn != nil {
+		restate.ServiceSend(ctx, FactsService, takeHandler).Send(cameIn(*answer.CameIn))
 	}
 }
 

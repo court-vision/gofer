@@ -18,8 +18,8 @@ import (
 // Restate's own copy of what the rows say, so it can always be read back: the
 // service whose rows they are lists what is waiting and for when, and each object is
 // sent its time, which it keeps unless it already holds one as soon (timer.Time).
-// There is a list for each: the backend's under the key rows (pickups, lanes, asks and
-// its job of the calendar), the data platform's under game-nights (nights, mornings
+// There is a list for each: the backend's under the key rows (pickups, lanes, asks, teams
+// and its job of the calendar), the data platform's under game-nights (nights, mornings
 // and the calendar), and the metrics proxy's under metrics (its two jobs of the calendar).
 //
 // The service asks for it each time it starts, and the calendar once

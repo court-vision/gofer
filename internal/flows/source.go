@@ -16,7 +16,7 @@ import (
 // tick is the clock's beat for it, and the only thing the clock does about it. The
 // look it sets off has the data platform read what is due and store it, and answers
 // with everything stored since the object's mark, whoever stored it: whether the engine
-// prices again, the late scratches (LateScratch), and what Dime hears (Team). So what
+// prices again, the late scratches (LateScratch), and what somebody's team may be about (Facts). So what
 // follows from a change follows from this one place, and an answer that is lost loses
 // nothing: the next one starts from the same mark.
 //
