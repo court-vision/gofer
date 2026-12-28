@@ -61,7 +61,6 @@ func TestEndToEnd(t *testing.T) {
 	defer platformStub.Close()
 	defer engineStub.Close()
 	defer proxyStub.Close()
-	platform.answers(jobRuns, struct{}{}) // takes the reports from the start
 
 	base := t.TempDir()
 	keyFile, identity := identityKey(t, base) // Restate signs with it, as in production
@@ -85,7 +84,7 @@ func TestEndToEnd(t *testing.T) {
 		}
 	}()
 
-	reports := reporter.New(platformStub.URL, testToken, zerolog.Nop())
+	reports := reporter.New(zerolog.Nop())
 	steps, retry := NewBackend(stub.URL, testToken, reports), Retry{First: time.Second, Max: 2 * time.Second}
 	looks, features := NewDataPlatform(platformStub.URL, testToken, reports), NewFeatures(engineStub.URL, "features-token", reports)
 	measured := NewMetrics(proxyStub.URL, "metrics-token", reports)
@@ -128,7 +127,7 @@ func TestEndToEnd(t *testing.T) {
 			"Team":        func(t *testing.T) { teamEndToEnd(t, platform, fake) },
 			"Account":     func(t *testing.T) { accountEndToEnd(t, platform, fake) },
 			"League":      func(t *testing.T) { leagueEndToEnd(t, platform) },
-			"Metrics":     func(t *testing.T) { metricsEndToEnd(t, proxy, platform) },
+			"Metrics":     func(t *testing.T) { metricsEndToEnd(t, proxy) },
 		} {
 			t.Run(name, func(t *testing.T) { t.Parallel(); test(t) })
 		}

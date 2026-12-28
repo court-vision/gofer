@@ -75,8 +75,8 @@ import (
 // liveQuietEvery is how often live-stats asks while the data-platform answers
 // that no game is on: its cadence before the 5 s tick. The window opens 15 min
 // before the first tip, so a 15 s look still finds every game before it starts,
-// and the hours before and after the games report (nba.cron_job_runs) and read
-// the scoreboard on a day without games no more often than they did.
+// and the hours before and after the games are measured and read the scoreboard on
+// a day without games no more often than they did.
 const liveQuietEvery = 15 * time.Second
 
 // RegisterAll returns all scheduled job definitions.
@@ -92,7 +92,7 @@ func RegisterAll(client *pipeline.Client, flows *ingress.Client, live func(answe
 	stats := &task.TriggerTask{
 		Client:   client,
 		Endpoint: dataplatform.TriggerLiveStatsPath(),
-		JobName:  "live-stats", // also the job_name reported to /v1/internal/cron/job-runs
+		JobName:  "live-stats",
 		Log:      named("live-stats"),
 		Reporter: rep,
 		Then:     live,
@@ -108,7 +108,7 @@ func RegisterAll(client *pipeline.Client, flows *ingress.Client, live func(answe
 			Schedule:  schedule,
 			Singleton: true,
 			Timeout:   timeout,
-			Task:      sourceTick{flows: flows, source: source, name: name, rep: rep, log: named(name)},
+			Task:      sourceTick{flows: flows, source: source, log: named(name)},
 		}
 	}
 

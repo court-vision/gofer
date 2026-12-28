@@ -2,8 +2,6 @@ package flows
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +12,7 @@ import (
 	"gofer/internal/ingress"
 	"gofer/internal/reporter"
 
+	measure "github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
 	"github.com/court-vision/typestry/go/metrics"
@@ -96,14 +95,14 @@ func TestWhatTakesATime(t *testing.T) {
 	}
 }
 
-// What a run of a job came to goes to the data platform under the job's name; the
-// steps of a command, reading the timers and asking about a league are nobody's job.
-func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
+// What a run of a job came to is measured under the job's name, with the id that the call
+// carried; the steps of a command, reading the timers and asking about a league are nobody's job.
+func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	platform, others := newFakeBackend("tok"), newFakeBackend("tok")
 	here, there := httptest.NewServer(platform), httptest.NewServer(others)
 	defer here.Close()
 	defer there.Close()
-	platform.answers(jobRuns, struct{}{})
+	runs := measuredRuns(t)
 	services := Connect(Config{BackendURL: there.URL, Token: "tok", DataPlatformURL: here.URL + "/", FeaturesURL: there.URL,
 		FeaturesToken: "tok", MetricsURL: there.URL, MetricsToken: "tok"}, zerolog.Nop())
 	ctx, look := context.Background(), dataplatform.Look{}
@@ -165,35 +164,36 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := map[string]string{"post-game": "success 200", "daily-rankings": "failure 502", "playoffs": "success 200",
-		"night-prices": "success 200", "engine-rerun": "success 200", "scheduled-pickups": "success 200", "stream-lanes": "success 200",
-		"dime-asks": "success 200", "question-retention": "success 200", "availability": "success 200", "news": "success 200",
-		"player-profiles": "success 200", "schedule-sync": "success 200", "news-claims": "failure 503", "late-scratch": "success 200",
-		"dime-checkins": "success 200", "metrics-clean-up": "success 200", "metrics-morning": "failure 200"}
-	var got map[string]string
-	for range 100 {
-		if got = reported(t, platform); len(got) == len(want) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	want := []string{"availability ok", "daily-rankings failed: answered 502", "dime-asks ok", "dime-checkins ok", "engine-rerun ok",
+		"late-scratch ok", "metrics-clean-up ok", "metrics-morning failed: unreadable answer", "news ok", "news-claims failed: answered 503",
+		"night-prices ok", "player-profiles ok", "playoffs ok", "post-game ok", "question-retention ok", "schedule-sync ok",
+		"scheduled-pickups ok", "stream-lanes ok"}
+	if got := runs(); !slices.Equal(got, want) {
+		t.Fatalf("measured %q\nwant %q", got, want)
 	}
-	if !maps.Equal(got, want) {
-		t.Fatalf("reported %v\nwant %v", got, want)
-	}
-	time.Sleep(50 * time.Millisecond)
-	if n := len(platform.askedOf(jobRuns)); n != len(want) {
-		t.Fatalf("%d reports, want %d", n, len(want))
+}
+
+// The id in the point is the one that the other side logs.
+func TestARunIsKnownByItsRequest(t *testing.T) {
+	var sent string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sent = r.Header.Get("X-Correlation-ID") }))
+	defer srv.Close()
+	points, stop := measure.Recording()
+	defer stop()
+	_, _ = NewDataPlatform(srv.URL, "tok", reporter.New(zerolog.Nop())).KeepNightPrices(t.Context())
+	if got := points(); len(got) != 1 || sent == "" || string(got[0].Detail) != `{"request":"`+sent+`"}` {
+		t.Fatalf("sent %q, measured %+v", sent, got)
 	}
 }
 
 // An answer that can't be read is a run that failed: tried again by the flow, and
-// reported as one, or a job that never gets an answer would look well.
+// measured as one, or a job that never gets an answer would look well.
 func TestAnAnswerThatCantBeReadIsAFailedRun(t *testing.T) {
 	platform := newFakeBackend("tok")
 	srv := httptest.NewServer(platform)
 	defer srv.Close()
 	services := Connect(Config{BackendURL: srv.URL, Token: "tok", DataPlatformURL: srv.URL, FeaturesURL: srv.URL, FeaturesToken: "tok"}, zerolog.Nop())
-	platform.answers(jobRuns, struct{}{})
+	runs := measuredRuns(t)
 	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), nil) // {"data": null}
 	platform.answers(dataplatform.LookAtMorningPath("2026-12-23"), bare("<html>"))
 	platform.answers("/v1/rerun", cutOff(`{"refreshed":`))
@@ -207,22 +207,19 @@ func TestAnAnswerThatCantBeReadIsAFailedRun(t *testing.T) {
 	if _, err := services.Features.Rerun(t.Context()); err == nil || restate.IsTerminalError(err) {
 		t.Fatalf("an answer cut off = %v", err)
 	}
-	want := map[string]string{"post-game": "failure 200", "daily-rankings": "failure 200", "engine-rerun": "failure 0"}
-	waitUntil(t, "the reports", func() bool { return len(reported(t, platform)) == len(want) })
-	if got := reported(t, platform); !maps.Equal(got, want) {
-		t.Fatalf("reported %v, want %v", got, want)
+	want := []string{"daily-rankings failed: unreadable answer", "engine-rerun failed: no answer", "post-game failed: unreadable answer"}
+	if got := runs(); !slices.Equal(got, want) {
+		t.Fatalf("measured %q, want %q", got, want)
 	}
 }
 
-// LastRead follows a source that was read, once the data platform has the report of it: the
-// clock's beat is behind it. A read that failed, and work that no beat asked for, are
-// reported and no more.
+// LastRead follows a source that was read: the clock's beat is behind it. A read that failed,
+// and work that no beat asked for, are measured and no more.
 func TestASourceThatWasReadIsTheLastRead(t *testing.T) {
 	platform := newFakeBackend("tok")
 	srv := httptest.NewServer(platform)
 	defer srv.Close()
 	cfg := Config{BackendURL: srv.URL, Token: "tok", DataPlatformURL: srv.URL, FeaturesURL: srv.URL, FeaturesToken: "tok"}
-	platform.answers(jobRuns, struct{}{})
 	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), dataplatform.LookAnswer{Did: "stored the game logs"})
 	news, availability := dataplatform.LookAtSourcePath(ingress.SourceNews), dataplatform.LookAtSourcePath(ingress.SourceAvailability)
 	platform.answers(news, http.StatusBadGateway)
@@ -231,33 +228,30 @@ func TestASourceThatWasReadIsTheLastRead(t *testing.T) {
 	services := Connect(cfg, zerolog.Nop())
 	_, _ = services.DataPlatform.LookAtNight(t.Context(), "2026-12-22", dataplatform.Look{})
 	_, _ = services.DataPlatform.LookAtSource(t.Context(), ingress.SourceNews, dataplatform.Look{})
-	waitUntil(t, "both reported", func() bool { return len(platform.askedOf(jobRuns)) == 2 })
-	time.Sleep(50 * time.Millisecond)
 	if at := services.LastRead(); !at.IsZero() {
 		t.Fatalf("LastRead = %s, want never", at)
 	}
 	_, _ = services.DataPlatform.LookAtSource(t.Context(), ingress.SourceAvailability, dataplatform.Look{})
-	waitUntil(t, "the read counted", func() bool { return !services.LastRead().IsZero() })
+	if services.LastRead().IsZero() {
+		t.Fatal("LastRead = never, want just now")
+	}
 }
 
-const jobRuns = "/v1/internal/cron/job-runs"
-
-// reported is each job the data platform heard of, and how its last run went.
-func reported(t *testing.T, platform *fakeBackend) map[string]string {
-	t.Helper()
-	jobs := map[string]string{}
-	for _, body := range platform.askedOf(jobRuns) {
-		var run reporter.RunReport
-		if err := json.Unmarshal([]byte(body), &run); err != nil {
-			t.Fatal(err)
+// measuredRuns is how each run from now on goes, in the order of their jobs.
+func measuredRuns(t *testing.T) func() []string {
+	points, stop := measure.Recording()
+	t.Cleanup(stop)
+	return func() (went []string) {
+		for _, p := range points() {
+			run := *p.Subject + " " + string(p.Outcome)
+			if p.Why != nil {
+				run += ": " + *p.Why
+			}
+			went = append(went, run)
 		}
-		status := 0 // the call was cut off
-		if run.HTTPStatus != nil {
-			status = *run.HTTPStatus
-		}
-		jobs[run.JobName] = fmt.Sprintf("%s %d", run.Result, status)
+		slices.Sort(went)
+		return went
 	}
-	return jobs
 }
 
 // The engine's answer isn't in the services' envelope, and only a new state is new prices.

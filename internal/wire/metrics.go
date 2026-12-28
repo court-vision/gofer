@@ -2,6 +2,7 @@ package wire
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/court-vision/moxie/clients/go/metrics"
@@ -10,15 +11,20 @@ import (
 
 // What the wire measures beside its requests (metrics.Requests, in Handler). None
 // has a rule: a wire nobody hears from shows in the requests of the clock, and a
-// browser that goes is no fault.
+// browser that goes is no fault. NewServer declares them: the clock has this package too,
+// for the Forwarder, and measures neither.
 var (
-	pushes = metrics.New(metrics.Spec{
-		Name: "wire.push", Subject: "topic", Unit: "ms",
-		About: "A change sent to the open tabs. Its value is how old it was by then: a sheet since the newest row on it was stored, a play since it happened on the court",
+	pushes = sync.OnceValue(func() *metrics.Metric {
+		return metrics.New(metrics.Spec{
+			Name: "wire.push", Subject: "topic", Unit: "ms",
+			About: "A change sent to the open tabs. Its value is how old it was by then: a sheet since the newest row on it was stored, a play since it happened on the court",
+		})
 	})
-	streams = metrics.New(metrics.Spec{
-		Name: "wire.stream", Subject: "topics", Unit: "s",
-		About: "An open tab's stream, as it ends. Its value is how long it was open. The wire ends one after ten minutes, and the tab opens the next",
+	streams = sync.OnceValue(func() *metrics.Metric {
+		return metrics.New(metrics.Spec{
+			Name: "wire.stream", Subject: "topics", Unit: "s",
+			About: "An open tab's stream, as it ends. Its value is how long it was open. The wire ends one after ten minutes, and the tab opens the next",
+		})
 	})
 )
 
@@ -34,10 +40,10 @@ const (
 func streamed(topics Topics, open time.Duration, end string) {
 	more := []metrics.More{metrics.On(topics.String()), metrics.Value(open.Seconds()), metrics.Label("end", end)}
 	if end == endBehind {
-		streams.Refused("it fell behind", more...)
+		streams().Refused("it fell behind", more...)
 		return
 	}
-	streams.OK(more...)
+	streams().OK(more...)
 }
 
 // String says which kinds of topics these are, never which game: "sheet", "plays"
