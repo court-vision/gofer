@@ -23,8 +23,8 @@ import (
 
 const (
 	rerunPath = "/v1/rerun"
-	newPrices = bare(`{"refreshed":{"outcome":"rerun","players":3}}`)
-	unmoved   = bare(`{"refreshed":{"outcome":"unchanged"}}`)
+	newPrices = bare(`{"new_prices":true}`)
+	unmoved   = bare(`{"new_prices":false}`)
 )
 
 func gameNightsEndToEnd(t *testing.T, platform, engine *fakeBackend) {
