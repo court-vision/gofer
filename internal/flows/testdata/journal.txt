@@ -101,6 +101,14 @@ League.Open
   if
     timer.hold(now)
 
+League.Refresh
+  checkCommand(l.DataPlatform.Token, backend.LeagueObject, backend.LeagueRefreshCommand)
+  restate.Get(openKey)
+  if
+    restate.Set(openKey, asked.Until)
+  timer.takeOver()
+  looker.now(&asked.AskedAt)
+
 Night.Fire
   timer.took()
   restate.Get(memoryKey)
@@ -241,8 +249,7 @@ looker.look
   once("look")
   follow(l.timer.object, answer)
 
-looker.run
-  timer.took()
+looker.now
   if
     restate.Get(markKey)
   if
@@ -251,6 +258,10 @@ looker.run
   timer.next(answer.DueAt, unanswered)
   if
     restate.Set(markKey, *mark)
+
+looker.run
+  timer.took()
+  looker.now(nil)
 
 once
   restate.Run(restate.WithName(step))
@@ -311,6 +322,13 @@ timer.now
   restate.Run(restate.WithName("at"))
   timer.hold(at)
 
+timer.takeOver
+  restate.Get(timerKey)
+  if
+    restate.CancelInvocation(held)
+  restate.Clear(timerKey)
+  restate.Clear(stoppedKey)
+
 timer.told
   timer.now()
 
@@ -342,6 +360,7 @@ timer.took
   backend.LaneObject, fireHandler: Lane.Fire
   backend.LaneObject, timeHandler: timer.Time
   backend.LeagueObject, backend.LeagueOpenCommand: League.Open
+  backend.LeagueObject, backend.LeagueRefreshCommand: League.Refresh
   backend.LeagueObject, fireHandler: looker.fire
   backend.LeagueObject, timeHandler: timer.Time
   backend.PickupObject, backend.PickupCancelCommand: Pickup.Cancel
@@ -382,6 +401,7 @@ timer.took
   backend.LaneStartCommand = "start"
   backend.LeagueObject = "League"
   backend.LeagueOpenCommand = "open"
+  backend.LeagueRefreshCommand = "refresh"
   backend.PickupCancelCommand = "cancel"
   backend.PickupObject = "Pickup"
   backend.PickupScheduleCommand = "schedule"

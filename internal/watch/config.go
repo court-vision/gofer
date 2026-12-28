@@ -23,6 +23,10 @@ type Config struct {
 	Webhook string
 	// Services is WATCH_SERVICES: name=address, one a line (or with spaces between).
 	Services []Service
+	// MetricsURL and MetricsToken: the metrics proxy (METRICS_URL, METRICS_TOKEN). Without
+	// them the watcher watches just the same.
+	MetricsURL   string
+	MetricsToken string
 
 	LogLevel string
 	LogJSON  bool
@@ -42,6 +46,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Webhook:  get("ALERT_WEBHOOK_URL", ""),
 		LogLevel: get("LOG_LEVEL", "info"),
 		LogJSON:  get("LOG_JSON", "true") != "false",
+
+		MetricsURL: get("METRICS_URL", ""), MetricsToken: get("METRICS_TOKEN", ""),
 	}
 	// Without its value: it is a secret.
 	if u, err := url.Parse(c.Webhook); err != nil || u.Scheme != "https" || u.Host == "" {

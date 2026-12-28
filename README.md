@@ -362,12 +362,14 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notif
 - **Up** is a 2xx within ten seconds. Two misses in a row are news, and so are two good answers after that, so a deploy or a hiccup says nothing. What changes in one round is one message. A refusal's own words go with it when they are plain text: `🔴 clock is down: answered 503, nothing got done for 11 minutes`.
 - **A message Discord didn't take** is sent again after the next round, with how old it is. Of one it refuses for good (`400`) the lines go one by one, and a line it still refuses goes without its reason, which is then in the log: no news is lost, and none waits behind it.
 - **As it starts** it posts how many services it watches and who didn't answer. `/health` answers `503` until Discord has taken a message, so a build that can't tell anybody never replaces one that can. A webhook that is gone, or one that refuses everything, ends the process, and Railway's webhook for crashes tells the owners.
+- **Who is up is measured too** (`service.up`): a point for each service as that changes, and one every ten minutes, with how long its health check took. The ops dashboard's map of the services goes by it. It has no rule, since Discord hears first, and the watcher goes by nothing that comes of it: without the proxy it watches just the same.
 - **What it can't tell:** that Railway itself is down, since it runs there. https://status.railway.com has a Subscribe button for that.
 
 | Variable (`watcher`) | Default | |
 |---|---|---|
 | `ALERT_WEBHOOK_URL` | required | The Discord webhook of a private channel. Who has it can post there: it is never logged. |
 | `WATCH_SERVICES` | required | What to watch: `name=address`, one a line. A new service needs a line here and no merge. |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy: its private URL, and its bearer. Without both, nothing is measured. |
 | `PORT` | `8086` | Railway injects it. |
 
 Give a service that people reach from outside its public address (then Railway's edge is checked too), and any other its private one, as references: `moxie=http://${{moxie.RAILWAY_PRIVATE_DOMAIN}}:${{moxie.PORT}}/health`. For the clock and the flows ask `/working`: their `/health` answers for as long as the process runs. Leave out a service that sleeps when idle, since asking would keep it awake.
@@ -410,7 +412,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `LateScratch` ([`late_scratch.go`](internal/flows/late_scratch.go)) | a night and a player (`2026-12-25-1641705`) | none: a source's look tells it of the change | the swap it calls for, on every team that wants one |
 | `Team` ([`team.go`](internal/flows/team.go)) | the id of a team Dime runs | `look` (its check-in ended) | records what came in about its players, and starts the check-in that is due |
 | `Account` ([`account.go`](internal/flows/account.go)) | a user's id | `save`: settings, stored in one step, after which what they decide looks again | none |
-| `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time | asks ESPN whether the league has changed, and keeps our copy of it |
+| `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time; `refresh`: a page is about to draw it, and waits | asks ESPN whether the league has changed, and keeps our copy of it |
 | `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's), `metrics` (the metrics proxy's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
 
 One handler runs at a time per key, so a cancel waits for a running attempt. The steps are the backend's
@@ -621,6 +623,8 @@ data platform's own words, the object keeps it unread, and only an answer moves 
  somebody opens a team's page ──► backend ── open, good for 3 min ──► League/{id} ── a look, with the mark ──► data platform
                                   (once a minute while they do)           │           POST /v1/internal/flows/leagues/{league}/look
                                                                           └─ again in 10 s, or in 15 min once nobody has it open
+
+ Home, when the copy is more than a few seconds old ──► backend ── refresh, and waits ──► League/{id} ── a look, now ──► data platform
 ```
 
 ESPN can't tell us when a league changes, so each league that somebody here has a team in is asked about on a beat of its
@@ -629,12 +633,15 @@ stores what has in our one copy of the league (`usr.league_copies`), and says wh
 decide; the object holds the timer, its own notes on the last check of the copy (the mark), and until when somebody has
 the league open.
 
+- **A page that draws from the copy** makes sure of it first (`refresh`). Its look takes the place of the one the league was
+  waiting for, asks ESPN only about what the page needs, and leaves the days after the next to another, which is due at
+  once. The page waits two seconds at most, then reads ESPN itself.
 - **A league that nobody has opened yet** gets its first time from the list that is read when this service starts and once
   each day has turned (`Timers/game-nights`).
 - **Not reported** as runs of a job: an open league is asked about six times a minute. The data platform logs each league
   it can't read.
-- **On and off**: `LEAGUES_IN_FLOWS=true` on `flows`, and nothing on any other service. Off, the times are left out, and the
-  backend's word is refused (it says it again a minute later).
+- **On and off**: `LEAGUES_IN_FLOWS=true` on `flows`, and nothing on any other service. Off, the times are left out, the
+  backend's word is refused (it says it again a minute later), and Home reads ESPN itself.
 
 ## Logging
 
