@@ -24,8 +24,8 @@ var runs = metrics.New(metrics.Spec{
 		failing(5, "scheduled-pickups", "stream-lanes", "dime-asks"),
 		// The flows' looks: one that isn't answered is tried again after 30 s, then a minute, two, four and every five
 		failing(3, "availability", "daily-rankings", "data-quality", "day-turn", "dime-checkins", "engine-rerun", "late-scratch",
-			"metrics-clean-up", "metrics-morning", "news", "news-claims", "player-profiles", "playoffs", "post-game", "pre-game",
-			"preseason-market", "schedule-sync"),
+			"metrics-clean-up", "metrics-morning", "metrics-silence", "news", "news-claims", "player-profiles", "playoffs", "post-game",
+			"pre-game", "preseason-market", "schedule-sync"),
 		failing(2), // any other
 	},
 })
