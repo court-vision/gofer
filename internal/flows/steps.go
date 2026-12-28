@@ -23,6 +23,7 @@ const (
 	decideTimeout  = 4 * time.Minute  // a team's decisions read its board and pool, plan the week and store the switches
 	runTimeout     = 2 * time.Minute  // starting asks: each check-in is claimed and begun, not waited for
 	sweepTimeout   = 90 * time.Second // the daily sweep of old question texts, one update
+	metricsTimeout = 90 * time.Second // a job of the metrics proxy: an email it may wait for, or old points dropped
 
 	nightTimeout    = 10 * time.Minute // a look at a night runs one post-game pipeline
 	calendarTimeout = 10 * time.Minute // a look at a job of the calendar runs it

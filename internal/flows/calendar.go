@@ -7,6 +7,7 @@ import (
 
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
+	"github.com/court-vision/typestry/go/metrics"
 	restate "github.com/restatedev/sdk-go"
 )
 
@@ -21,7 +22,9 @@ import (
 // next team's daily actions or lineup alert falls due. One is the backend's,
 // question-retention, which redacts its questions' old texts. A job added to the data
 // platform's needs nothing here: its first time comes with the timers read at
-// startup (timers.go).
+// startup (timers.go). Two are the metrics proxy's (the repo moxie): metrics-morning, its
+// one email with the warnings nobody has heard of yet, and metrics-clean-up, which lets go
+// of the points of days too long ago.
 //
 // look is the backend's word that something a job rests on has changed (a team was
 // added, which pre-game doesn't know yet), so it looks now.
@@ -30,11 +33,13 @@ import (
 // this service starts: a row whose word got lost, or that was changed by hand, waits for
 // that at most.
 //
-// pre-game is served with the sources (Serving), after the object itself. Without them the
-// clock runs it, and a time that was held for it before is let go when it comes.
+// Some are served by a setting of their own (Serving): pre-game with the sources, without
+// which the clock runs it, and the metrics proxy's two with its address. A time that was
+// held for one before its setting went is let go when it comes.
 type Calendar struct {
 	DataPlatform *DataPlatform
 	Backend      *Backend
+	Metrics      *Metrics // nil: its two jobs aren't served
 	Serving      Serving
 	Retry        Retry // after a look that wasn't answered
 }
@@ -43,6 +48,10 @@ const (
 	dayTurnJob   = "day-turn"
 	preGameJob   = "pre-game"
 	retentionJob = "question-retention" // the backend's
+
+	// The metrics proxy's
+	warningsJob = string(metrics.JobMetricsMorning)
+	cleanUpJob  = string(metrics.JobMetricsCleanUp)
 )
 
 // CalendarHandlers is every handler the object serves.
@@ -68,14 +77,15 @@ func (c Calendar) Look(ctx restate.ObjectContext, why backend.Look) (backend.Tol
 		return backend.Told{}, err
 	}
 	if served, _ := c.Serving.takes(backend.CalendarObject, restate.Key(ctx)); !served {
-		return backend.Told{}, nil // the clock runs it
+		return backend.Told{}, nil // the clock runs it, or nobody
 	}
 	return c.timer().told(ctx, why)
 }
 
 // Fire runs the job, and times the next.
 func (c Calendar) Fire(ctx restate.ObjectContext, _ restate.Void) (restate.Void, error) {
-	if restate.Key(ctx) == preGameJob {
+	switch restate.Key(ctx) {
+	case preGameJob, warningsJob, cleanUpJob:
 		if served, err := c.stillServed(ctx); err != nil || !served {
 			return restate.Void{}, err
 		}
@@ -84,18 +94,18 @@ func (c Calendar) Fire(ctx restate.ObjectContext, _ restate.Void) (restate.Void,
 	if err != nil || !answered || restate.Key(ctx) != dayTurnJob {
 		return restate.Void{}, err
 	}
-	for _, list := range []string{rowsKey, gameNightsKey} {
+	for _, list := range c.Serving.lists() {
 		restate.ObjectSend(ctx, TimersObject, list, restoreHandler).Send(restate.Void{})
 	}
 	return restate.Void{}, nil
 }
 
-// stillServed says whether pre-game is run here, and has the object forget it when it
-// isn't: the timer was set before the sources went back to the clock. Journaled, so that a
-// look which that setting changes under goes on as it began.
+// stillServed says whether a job with a setting of its own is run here, and has the object
+// forget it when it isn't: the timer was set before the setting went. Journaled, so that a
+// look which the setting changes under goes on as it began.
 func (c Calendar) stillServed(ctx restate.ObjectContext) (bool, error) {
 	served, err := restate.Run(ctx, func(restate.RunContext) (bool, error) {
-		served, _ := c.Serving.takes(backend.CalendarObject, preGameJob)
+		served, _ := c.Serving.takes(backend.CalendarObject, restate.Key(ctx))
 		return served, nil
 	}, restate.WithName("served"))
 	if err != nil || served {
@@ -105,18 +115,28 @@ func (c Calendar) stillServed(ctx restate.ObjectContext) (bool, error) {
 		return false, err // another timer is held, whose own fire does this
 	}
 	restate.ClearAll(ctx)
-	ctx.Log().Info("let go of a timer: the clock runs this job", "object", backend.CalendarObject, "key", preGameJob)
+	ctx.Log().Info("let go of a timer: this job isn't run here any more", "object", backend.CalendarObject, "key", restate.Key(ctx))
 	return false, nil
 }
 
 // run calls the service whose job it is.
 func (c Calendar) run(ctx context.Context, job string, look dataplatform.Look) (dataplatform.LookAnswer, error) {
-	if job != retentionJob {
-		return c.DataPlatform.LookAtCalendar(ctx, job, look)
+	switch job {
+	case retentionJob:
+		swept, err := c.Backend.RedactOldQuestions(ctx)
+		if err != nil {
+			return dataplatform.LookAnswer{}, err
+		}
+		return dataplatform.LookAnswer{Did: fmt.Sprintf("%d old questions redacted", swept.Redacted), DueAt: &swept.DueAt}, nil
+	case warningsJob, cleanUpJob:
+		if c.Metrics == nil { // the settings went after this fire began: with no next time, the object forgets the job
+			return dataplatform.LookAnswer{Did: "not run here any more"}, nil
+		}
+		done, err := c.Metrics.RunJob(ctx, job)
+		if err != nil {
+			return dataplatform.LookAnswer{}, err
+		}
+		return dataplatform.LookAnswer{Did: done.Did, DueAt: &done.DueAt}, nil
 	}
-	swept, err := c.Backend.RedactOldQuestions(ctx)
-	if err != nil {
-		return dataplatform.LookAnswer{}, err
-	}
-	return dataplatform.LookAnswer{Did: fmt.Sprintf("%d old questions redacted", swept.Redacted), DueAt: &swept.DueAt}, nil
+	return c.DataPlatform.LookAtCalendar(ctx, job, look)
 }

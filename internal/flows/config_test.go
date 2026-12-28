@@ -99,6 +99,26 @@ func TestConfigGameNights(t *testing.T) {
 	}
 }
 
+// The metrics proxy has an address and a token, or there is none.
+func TestConfigTheMetricsProxy(t *testing.T) {
+	base := map[string]string{"BACKEND_INTERNAL_URL": "http://b:1", "PIPELINE_API_TOKEN": "t", "RESTATE_IDENTITY_KEYS": "off"}
+	for _, half := range []string{"METRICS_URL", "METRICS_TOKEN"} {
+		base[half] = "http://moxie:8085"
+		if _, err := LoadConfig(env(base)); err == nil {
+			t.Fatalf("%s alone accepted", half)
+		}
+		delete(base, half)
+	}
+	base["METRICS_URL"], base["METRICS_TOKEN"] = "http://moxie:8085", "m"
+	if cfg, err := LoadConfig(env(base)); err != nil || cfg.MetricsURL != "http://moxie:8085" || cfg.MetricsToken != "m" {
+		t.Fatalf("with both: %+v, %v", cfg, err)
+	}
+	base["METRICS_URL"] = "moxie:8085"
+	if _, err := LoadConfig(env(base)); err == nil {
+		t.Fatal("METRICS_URL without a scheme accepted")
+	}
+}
+
 // The sources and the leagues come with the game nights or not at all: a service that starts
 // without what they need would leave the sources to nobody once the clock has let go of them.
 func TestConfigSwitches(t *testing.T) {

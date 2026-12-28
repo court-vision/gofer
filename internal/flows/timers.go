@@ -7,6 +7,7 @@ import (
 
 	"gofer/internal/ingress"
 
+	"github.com/court-vision/typestry/go/backend"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/rs/zerolog"
 )
@@ -17,7 +18,7 @@ import (
 // sent its time, which it keeps unless it already holds one as soon (timer.Time).
 // There is a list for each: the backend's under the key rows (pickups, lanes, asks and
 // its job of the calendar), the data platform's under game-nights (nights, mornings
-// and the calendar).
+// and the calendar), and the metrics proxy's under metrics (its two jobs of the calendar).
 //
 // The service asks for it each time it starts, and the calendar, where it is served, once
 // each day has turned. So a pickup, lane or ask stored some other way (by a hand-made
@@ -33,6 +34,7 @@ import (
 type Timers struct {
 	Backend      *Backend
 	DataPlatform *DataPlatform // nil: this service has no game nights
+	Metrics      *Metrics      // nil: it doesn't run the metrics proxy's jobs
 	Serving      Serving
 	Retry        Retry         // after a list that wasn't answered (zero: 10 s doubling to 5 minutes)
 	Again        time.Duration // how long after the first list the second is read (zero: 5 minutes)
@@ -43,6 +45,7 @@ const (
 	TimersObject   = "Timers"
 	rowsKey        = "rows"        // the backend's
 	gameNightsKey  = "game-nights" // the data platform's
+	metricsKey     = "metrics"     // the metrics proxy's
 	restoreHandler = "restore"
 	passesKey      = "passes" // how many lists are left to read
 )
@@ -59,7 +62,8 @@ func (t Timers) timer() timer {
 func (t Timers) Definition() restate.ServiceDefinition {
 	return restate.NewObject(TimersObject,
 		restate.WithDocumentation("Sets every timer the database's rows call for that isn't held. Call restore on the "+
-			"key "+rowsKey+" (the backend's) or "+gameNightsKey+" (the data platform's) to do it now."),
+			"key "+rowsKey+" (the backend's), "+gameNightsKey+" (the data platform's) or "+metricsKey+
+			" (the metrics proxy's) to do it now."),
 		persistent,
 	).
 		Handler(restoreHandler, restate.NewObjectHandler(t.Restore)).
@@ -83,8 +87,11 @@ func (t Timers) Fire(ctx restate.ObjectContext, _ restate.Void) (restate.Void, e
 		return restate.Void{}, err
 	}
 	restore := t.rows
-	if restate.Key(ctx) == gameNightsKey {
+	switch restate.Key(ctx) {
+	case gameNightsKey:
 		restore = t.gameNights
+	case metricsKey:
+		restore = t.metricsJobs
 	}
 	timers, unread := restore(ctx)
 	if unread != nil {
@@ -123,6 +130,27 @@ func (t Timers) gameNights(ctx restate.ObjectContext) (int, error) {
 	}
 	for _, due := range list.Timers {
 		t.Serving.time(ctx, string(due.Object), due.Key, due.DueAt)
+	}
+	return len(list.Timers), nil
+}
+
+// metricsJobs is rows for the metrics proxy's list.
+func (t Timers) metricsJobs(ctx restate.ObjectContext) (int, error) {
+	if t.Metrics == nil {
+		ctx.Log().Error("asked for the metrics proxy's timers, whose jobs this service doesn't run: it has no address for it")
+		return 0, nil
+	}
+	list, err := once(ctx, "timers", t.Metrics.ReadTimers)
+	if err != nil {
+		return 0, err
+	}
+	for _, due := range list.Timers {
+		switch job := string(due.Job); job {
+		case warningsJob, cleanUpJob:
+			t.Serving.time(ctx, backend.CalendarObject, job, due.DueAt)
+		default: // the calendar would run it as somebody else's
+			ctx.Log().Error("the metrics proxy times a job that this build doesn't have of it", "job", job)
+		}
 	}
 	return len(list.Timers), nil
 }

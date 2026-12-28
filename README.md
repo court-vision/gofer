@@ -106,7 +106,7 @@ All schedules are evaluated in **UTC** (`gocron.WithLocation(time.UTC)`). NBA ga
 | `dime-events` | events `dime.news`, `dime.verdicts` | when news or a late scratch is about a player on a roster Dime listens on | backend API `/v1/internal/jobs/events/dime` | Each becomes an event on every team Dime runs that rosters the player; an event sent twice records nothing new. Both kinds are recorded only for players on the roster of a team that takes Dime's events, as Dime last read it (backend migration 0075); until 2026-12 it took every stored item and every `verdict.reaction`, and 125 of 125 calls on Dec 17 recorded nothing. Registered only when `BACKEND_INTERNAL_URL` is set. |
 | `late-scratch` | event `verdict.reaction` only | when the availability run records a late scratch | backend API `/v1/internal/jobs/events/late-scratch` | Each change is answered on every team whose Late scratches level is notify or act, in the order the verdicts changed, and the owner emailed. The backend answers each change once however often it is sent, and `500` when one must be sent again. Its request gets 9 minutes of the job's 10. Registered only when `BACKEND_INTERNAL_URL` is set. |
 | `question-retention` | `20 9 * * *` | daily 09:20 UTC | backend API `/v1/internal/jobs/ai/questions/redact` | Nulls the text and context of AI questions past 90 days; `500` when the sweep failed (the next day's tries again). Registered only when `BACKEND_INTERNAL_URL` is set (until step 3 each API worker ran the sweep in a loop of its own). |
-| `data-quality` | `CRON_TZ=America/New_York 0 7 * * *` | 7:00 AM ET (12:00 UTC in EST, 11:00 in EDT) | `/v1/internal/quality/run?triggered_by=gofer` | The morning check: the data-platform's quality suite (every table's structure, the last due night's tables against each other, and whether each pipeline ran when it was due), a few seconds of SQL. Its failures are the data-platform's to alert on: each critical check that failed pushes to the owners, and the warning checks that failed go in one email (only this run sends that list). The clock is the day turning: by 7 AM last night is due, so every morning has a night to check. Until 2026-12 a GitHub Actions schedule meant for 11:00 UTC that fired anywhere from 02:00 to 20:00 UTC. |
+| `data-quality` | `CRON_TZ=America/New_York 0 7 * * *` | 7:00 AM ET (12:00 UTC in EST, 11:00 in EDT) | `/v1/internal/quality/run?triggered_by=gofer` | The morning check: the data-platform's quality suite (every table's structure, the last due night's tables against each other, and whether each pipeline ran when it was due), a few seconds of SQL. Each check is a point of a metric of the data platform's: a critical one that failed pushes to the owners at once, and the warnings go in the metrics proxy's email ten minutes later. The clock is the day turning: by 7 AM last night is due, so every morning has a night to check. Until 2026-12 a GitHub Actions schedule meant for 11:00 UTC that fired anywhere from 02:00 to 20:00 UTC. |
 
 Job-level settings that apply to all of the above:
 
@@ -296,7 +296,7 @@ The run report itself (`POST /v1/internal/cron/job-runs`) is sent asynchronously
 
 The clock does not alert on its own and carries no Sentry SDK. Three layers cover it:
 
-- **Job failures** are alerted by the data-platform, not here. Every run's `RunReport` lands in `nba.cron_job_runs`, and the data-platform's alert notifier fires on a *streak* of consecutive failures per job (thresholds are per job — e.g. nine `live-stats` failures in a row, 45 s at its 5 s tick) and again on recovery. A single failed tick is noise by design, since the next tick retries; that is why the threshold is a streak and why the reporter retries a failed report once. The alerts reach the owners by push (data-platform `OPS_ALERT_USER_IDS`).
+- **Job failures** are alerted by the data-platform, not here. Every run's `RunReport` lands in `nba.cron_job_runs`, and the data-platform measures it (`job.run`, in its `services/ops_checks.py`): the metrics proxy alerts on a *streak* of consecutive failures per job (thresholds are per job — e.g. nine `live-stats` failures in a row, 45 s at its 5 s tick) and again on recovery. A single failed tick is noise by design, since the next tick retries; that is why the threshold is a streak and why the reporter retries a failed report once. The alerts reach the owners by push.
 - **A crashed or restart-looping process** is caught by Railway: the project webhook (deploy failed, crashed, out of memory) posts to the data-platform's `/v1/webhooks/railway`, which alerts the owners, and the service's healthcheck path is `/health`.
 - **A hung process, stopped clocks, or a data-platform that can't take the reports** report nothing, so an outside monitor listens for their absence: with `HEARTBEAT_URL` set (a Better Stack or Healthchecks heartbeat), a clock run's success report that reached the data-platform pings it, at most once a minute. Event runs don't ping, so the listener alone can't keep the monitor quiet while the clocks have stopped. Something succeeds every two minutes all day (`availability`), so a monitor set to expect a ping every 5 minutes hears within minutes when they stop. Once the sources are the flows', that ping comes from `flows`: Restate taking the clock's beat proves nothing about the data-platform, so the read's own success report pings, and `flows` needs `HEARTBEAT_URL` too. The same URL on both services will do. On a game night `live-stats` pings from the clock as well, so a monitor of its own for each also tells when only the flows went quiet.
 
@@ -453,7 +453,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Ask` ([`ask.go`](internal/flows/ask.go)) | a team's id | `schedule`, `cancel`, `look` (a check-in on the team ended: the asks waiting for it can go) | starts the team's asks that are due |
 | `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
 | `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
-| `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention` | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, both `Timers` lists are read |
+| `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of) and `metrics-clean-up` (old points go) | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
 | `Engine` ([`engine.go`](internal/flows/engine.go)) | `nba` | `poke` (unsigned), from the clock and the flows | the pricing engine prices again, and the night's new prices are kept |
 | `Source` ([`source.go`](internal/flows/source.go)) | an outside source: `availability`, `news`, `profiles`, `schedule` | `tick`, from the clock: its beat | reads the source, and passes on everything stored since the last answer |
 | `NewsReader` ([`news_reader.go`](internal/flows/news_reader.go)) | `nba` | none: the news source's look sends it its time | a model reads the unread news |
@@ -461,7 +461,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Team` ([`team.go`](internal/flows/team.go)) | the id of a team Dime runs | `look` (its check-in ended) | records what came in about its players, and starts the check-in that is due |
 | `Account` ([`account.go`](internal/flows/account.go)) | a user's id | `save`: settings, stored in one step, after which what they decide looks again | none |
 | `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time | asks ESPN whether the league has changed, and keeps our copy of it |
-| `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
+| `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's), `metrics` (the metrics proxy's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
 
 One handler runs at a time per key, so a cancel waits for a running attempt. The steps are the backend's
 and the data platform's routes (`/v1/internal/flows/...`, pipeline token): every business outcome is a 200
@@ -487,10 +487,11 @@ or nothing at all) is written by the backend itself.
 calls `Timers/rows/restore`: the backend lists every pending pickup, active lane and waiting ask with its
 time (`/v1/internal/flows/timers`), and each object is sent its own, which it keeps unless it already holds
 one as soon. `Timers/game-nights/restore` does the same with the data platform's list (its route of the same
-path): every night, morning and calendar job that has a time. Both are read again each day once the day has turned,
+path): every night, morning and calendar job that has a time; and `Timers/metrics/restore` with the metrics proxy's
+(`/v1/timers`), its two jobs. All are read again each day once the day has turned,
 by the calendar's `day-turn`, so only where the game nights are served. There, a row stored outside the flows, moved
 by hand, whose word was lost, or lost with Restate's storage is timed again within a day; without the game nights,
-at the next start of the service. Calling `Timers` / `rows` (or `game-nights`) / `restore` in Restate's UI does it at once.
+at the next start of the service. Calling `Timers` / `rows` (or `game-nights`, `metrics`) / `restore` in Restate's UI does it at once.
 
 **When this service is down**, Restate keeps what comes due and tries again until it is back, at most 30
 seconds apart (`persistent` in [`objects.go`](internal/flows/objects.go)). Restate's own rule would give up
@@ -509,6 +510,7 @@ lists it, the process exits with an error and Railway starts it again.
 | `DATA_PLATFORM_URL` | — | The data platform's private URL (`http://data-platform:8001`): the looks, and where every run is reported. Without it or the next one, the game nights are not served (a warning at startup says so). |
 | `FEATURES_SERVER_ENDPOINT` | — | The features service's private URL (the pricing engine), as the backend has it. |
 | `FEATURES_TOKEN` | — | Its bearer, as the backend has it. |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. With the game nights, the calendar then runs its two jobs. Without them those aren't run, and one without the other is refused at startup. |
 | `SOURCES_IN_FLOWS` | `false` | `true`: `Source`, `NewsReader`, `LateScratch` and `Team` are served, and the calendar's `pre-game`. Needs the game nights (the service doesn't start otherwise). |
 | `LEAGUES_IN_FLOWS` | `false` | `true`: `League` is served (see **The leagues**). Needs the game nights (the service doesn't start otherwise). |
 | `HEARTBEAT_URL` | — | The outside monitor's, as on the clock: a `GET` after the success report of a source's read reaches the data platform, at most once a minute (see **Alerting**). |
@@ -547,7 +549,8 @@ every service in the project. So the checks are ours:
 An operator who cancels a running `fire` in Restate's UI stops that object's only timer: it
 shows `stopped: true` and no `due_at`, and the rows stay as they are in the backend. A cancel or any other
 command from the desk still works on it. Its timer comes back when `Timers/rows/restore` is called
-(`Timers/game-nights/restore` for a night, a morning, a job of the calendar or a league), which
+(`Timers/game-nights/restore` for a night, a morning, a job of the calendar or a league, `Timers/metrics/restore`
+for the metrics proxy's two), which
 the next deploy of this service does by itself, and so does the next turn of the day where the game nights are
 served (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
 
@@ -558,6 +561,8 @@ A switch (`SOURCES_IN_FLOWS`, `LEAGUES_IN_FLOWS`) decides which of the times in 
 the deploy flipping one stops in the few milliseconds between its answer and its sends no longer matches its journal
 either. Restate then shows it failing with RT0016 again and again: kill it there. A list is asked for again as this
 service starts; for any other object, call `restore` as above.
+To go back to a build from before the metrics proxy's two jobs, first kill the waiting `fire` of `Calendar/metrics-morning` and
+of `Calendar/metrics-clean-up`: that build would ask the data platform for them, which refuses, again and again.
 
 The messages: what a command and a step take and answer, the outcomes, and the names and routes both
 services use are the backend's contract, and the data platform's for the game nights. Their own models are the

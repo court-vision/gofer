@@ -19,6 +19,7 @@ import (
 
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
+	"github.com/court-vision/typestry/go/metrics"
 	restate "github.com/restatedev/sdk-go"
 	"github.com/rs/zerolog"
 )
@@ -58,27 +59,31 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 // each other: no more and no fewer, since registration waits for exactly these.
 // Without the data platform's and the engine's addresses the game nights' four aren't
 // there, nor is their list of timers asked for. The sources' four come with
-// SOURCES_IN_FLOWS on top of those, and the leagues with LEAGUES_IN_FLOWS.
+// SOURCES_IN_FLOWS on top of those, and the leagues with LEAGUES_IN_FLOWS. The metrics
+// proxy's address adds its list alone: its jobs are the calendar's.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
 	cfg := Config{BackendURL: "http://backend", Token: "tok"}
 	team := []string{"Account", "Ask", "Lane", "Pickup", "Timers"}
 	for _, c := range []struct {
-		platform, features string
-		sources, leagues   bool
-		want               []string
-		lists              []string
+		platform, features, metrics string
+		sources, leagues            bool
+		want                        []string
+		lists                       []string
 	}{
-		{"", "", false, false, team, []string{"rows"}},
-		{"http://data", "", true, true, team, []string{"rows"}},
-		{"", "http://features", true, true, team, []string{"rows"}},
-		{"http://data", "http://features", false, false, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "Morning", "Night", "Pickup", "Timers"},
+		{"", "", "", false, false, team, []string{"rows"}},
+		{"", "", "http://metrics", false, false, team, []string{"rows"}},
+		{"http://data", "", "", true, true, team, []string{"rows"}},
+		{"", "http://features", "", true, true, team, []string{"rows"}},
+		{"http://data", "http://features", "", false, false, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "Morning", "Night", "Pickup", "Timers"},
 			[]string{"rows", "game-nights"}},
-		{"http://data", "http://features", false, true, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "League", "Morning", "Night", "Pickup",
+		{"http://data", "http://features", "http://metrics", false, false, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "Morning", "Night", "Pickup",
+			"Timers"}, []string{"rows", "game-nights", "metrics"}},
+		{"http://data", "http://features", "", false, true, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "League", "Morning", "Night", "Pickup",
 			"Timers"}, []string{"rows", "game-nights"}},
-		{"http://data", "http://features", true, false, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "LateScratch", "Morning", "NewsReader",
+		{"http://data", "http://features", "", true, false, []string{"Account", "Ask", "Calendar", "Engine", "Lane", "LateScratch", "Morning", "NewsReader",
 			"Night", "Pickup", "Source", "Team", "Timers"}, []string{"rows", "game-nights"}},
 	} {
-		cfg.DataPlatformURL, cfg.FeaturesURL, cfg.Sources, cfg.Leagues = c.platform, c.features, c.sources, c.leagues
+		cfg.DataPlatformURL, cfg.FeaturesURL, cfg.MetricsURL, cfg.Sources, cfg.Leagues = c.platform, c.features, c.metrics, c.sources, c.leagues
 		services := Connect(cfg, zerolog.Nop())
 		if got := slices.Sorted(maps.Keys(services.Handlers())); !slices.Equal(got, c.want) {
 			t.Fatalf("%+v: registers %v, want %v", c, got, c.want)
@@ -105,26 +110,29 @@ func TestTheObjectsServeTheirCommands(t *testing.T) {
 func TestATimeGoesToWhatIsServed(t *testing.T) {
 	off, nights, sources, all := Serving{}, Serving{GameNights: true}, Serving{GameNights: true, Sources: true},
 		Serving{GameNights: true, Sources: true, Leagues: true}
+	measured := Serving{GameNights: true, Metrics: true}
 	for _, c := range []struct {
 		object, key string
 		by          []Serving // who takes it
 		unknown     bool
 	}{
-		{"Pickup", "41", []Serving{off, nights, sources, all}, false},
-		{"Lane", "21", []Serving{off, nights, sources, all}, false},
-		{"Ask", "21", []Serving{off, nights, sources, all}, false},
-		{"Night", "2026-12-25", []Serving{nights, sources, all}, false},
-		{"Morning", "2026-12-25", []Serving{nights, sources, all}, false},
-		{"Calendar", "day-turn", []Serving{nights, sources, all}, false},
-		{"Calendar", "question-retention", []Serving{nights, sources, all}, false},
+		{"Pickup", "41", []Serving{off, nights, sources, all, measured}, false},
+		{"Lane", "21", []Serving{off, nights, sources, all, measured}, false},
+		{"Ask", "21", []Serving{off, nights, sources, all, measured}, false},
+		{"Night", "2026-12-25", []Serving{nights, sources, all, measured}, false},
+		{"Morning", "2026-12-25", []Serving{nights, sources, all, measured}, false},
+		{"Calendar", "day-turn", []Serving{nights, sources, all, measured}, false},
+		{"Calendar", "question-retention", []Serving{nights, sources, all, measured}, false},
 		{"Calendar", "pre-game", []Serving{sources, all}, false},
+		{"Calendar", "metrics-morning", []Serving{measured}, false},
+		{"Calendar", "metrics-clean-up", []Serving{measured}, false},
 		{"Source", "availability", []Serving{sources, all}, false},
 		{"NewsReader", "nba", []Serving{sources, all}, false},
 		{"Team", "21", []Serving{sources, all}, false},
 		{"League", "3", []Serving{all}, false},
 		{"Season", "2027", nil, true},
 	} {
-		for _, serving := range []Serving{off, nights, sources, all} {
+		for _, serving := range []Serving{off, nights, sources, all, measured} {
 			served, known := serving.takes(c.object, c.key)
 			if served != slices.Contains(c.by, serving) || known == c.unknown {
 				t.Errorf("%s %s with %+v: served %v, known %v", c.object, c.key, serving, served, known)
@@ -142,7 +150,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	defer there.Close()
 	platform.answers(jobRuns, struct{}{})
 	services := Connect(Config{BackendURL: there.URL, Token: "tok", DataPlatformURL: here.URL + "/", FeaturesURL: there.URL,
-		FeaturesToken: "tok"}, zerolog.Nop())
+		FeaturesToken: "tok", MetricsURL: there.URL, MetricsToken: "tok"}, zerolog.Nop())
 	ctx, look := context.Background(), dataplatform.Look{}
 
 	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), dataplatform.LookAnswer{Did: "stored the game logs"})
@@ -162,6 +170,9 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
 	others.answers(backend.RunAsksPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeLooked})
 	others.answers(backend.RedactOldQuestionsPath(), backend.RetentionAnswer{Redacted: 1, DueAt: time.Now()})
+	others.answers(metrics.RunJobPath(cleanUpJob), bare(`{"did":"2 days gone","due_at":"2026-12-28T10:00:00Z"}`))
+	others.answers(metrics.RunJobPath(warningsJob), bare(`{"did":"no time for the next"}`))
+	others.answers(metrics.ReadTimersPath(), metricsTimers())
 	others.answers(backend.StoreAskPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeStored})
 
 	_, _ = services.DataPlatform.LookAtNight(ctx, "2026-12-22", look)
@@ -176,6 +187,16 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 	_, _ = services.Backend.DecideLanes(ctx, "7")
 	_, _ = services.Backend.RunAsks(ctx, "7")
 	_, _ = services.Backend.RedactOldQuestions(ctx)
+	if done, err := services.Metrics.RunJob(ctx, cleanUpJob); err != nil || done.Did != "2 days gone" {
+		t.Fatalf("the clean-up = %+v, %v", done, err)
+	}
+	if done, err := services.Metrics.RunJob(ctx, warningsJob); err == nil {
+		t.Fatalf("an answer without a next time was taken: %+v", done)
+	}
+	_, _ = services.Metrics.ReadTimers(ctx)
+	if done, err := (Calendar{}).run(ctx, cleanUpJob, look); err != nil || done.DueAt != nil {
+		t.Fatalf("a fire that began before the settings went = %+v, %v", done, err)
+	}
 	_, _ = services.Backend.StoreAsk(ctx, "7", backend.ScheduleAsk{})
 	for _, source := range ingress.Sources {
 		if _, err := services.DataPlatform.LookAtSource(ctx, source, look); err != nil {
@@ -196,7 +217,7 @@ func TestAStepThatIsAJobsRunIsReported(t *testing.T) {
 		"night-prices": "success 200", "engine-rerun": "success 200", "scheduled-pickups": "success 200", "stream-lanes": "success 200",
 		"dime-asks": "success 200", "question-retention": "success 200", "availability": "success 200", "news": "success 200",
 		"player-profiles": "success 200", "schedule-sync": "success 200", "news-claims": "failure 503", "late-scratch": "success 200",
-		"dime-checkins": "success 200"}
+		"dime-checkins": "success 200", "metrics-clean-up": "success 200", "metrics-morning": "failure 200"}
 	var got map[string]string
 	for range 100 {
 		if got = reported(t, platform); len(got) == len(want) {

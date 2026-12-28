@@ -28,6 +28,7 @@ type Services struct {
 	Backend      *Backend
 	DataPlatform *DataPlatform // nil: no game nights
 	Features     *Features     // nil: no game nights
+	Metrics      *Metrics      // nil: the metrics proxy's jobs aren't run
 	Sources      bool          // SOURCES_IN_FLOWS: the outside sources and what follows from them, with the game nights
 	Leagues      bool          // LEAGUES_IN_FLOWS: our copy of each fantasy league, with the game nights
 }
@@ -50,6 +51,9 @@ func Connect(cfg Config, log zerolog.Logger) Services {
 		s.DataPlatform = NewDataPlatform(cfg.DataPlatformURL, cfg.Token, reports)
 		s.Features = NewFeatures(cfg.FeaturesURL, cfg.FeaturesToken, reports)
 	}
+	if cfg.MetricsURL != "" {
+		s.Metrics = NewMetrics(cfg.MetricsURL, cfg.MetricsToken, reports)
+	}
 	return s
 }
 
@@ -58,7 +62,7 @@ func Connect(cfg Config, log zerolog.Logger) Services {
 // need the data platform, whose list of timers is read for the game nights.
 func (s Services) serving() Serving {
 	nights := s.DataPlatform != nil && s.Features != nil
-	return Serving{GameNights: nights, Sources: nights && s.Sources, Leagues: nights && s.Leagues}
+	return Serving{GameNights: nights, Sources: nights && s.Sources, Leagues: nights && s.Leagues, Metrics: nights && s.Metrics != nil}
 }
 
 // Objects are the definitions this service serves, over those services' steps.
@@ -69,13 +73,13 @@ func (s Services) Objects() []restate.ServiceDefinition {
 		Lane{Backend: s.Backend}.Definition(),
 		Ask{Backend: s.Backend}.Definition(),
 		Account{Backend: s.Backend, Serving: serving}.Definition(),
-		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Serving: serving}.Definition(),
+		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Metrics: s.Metrics, Serving: serving}.Definition(),
 	}
 	if serving.GameNights {
 		objects = append(objects,
 			Night{DataPlatform: s.DataPlatform, Serving: serving}.Definition(),
 			Morning{DataPlatform: s.DataPlatform, Serving: serving}.Definition(),
-			Calendar{DataPlatform: s.DataPlatform, Backend: s.Backend, Serving: serving}.Definition(),
+			Calendar{DataPlatform: s.DataPlatform, Backend: s.Backend, Metrics: s.Metrics, Serving: serving}.Definition(),
 			Engine{Features: s.Features, DataPlatform: s.DataPlatform}.Definition(),
 		)
 	}
@@ -122,9 +126,4 @@ func (s Services) Handlers() map[string][]string {
 }
 
 // TimerLists are the keys of Timers whose lists this service sets its timers from.
-func (s Services) TimerLists() []string {
-	if s.serving().GameNights {
-		return []string{rowsKey, gameNightsKey}
-	}
-	return []string{rowsKey}
-}
+func (s Services) TimerLists() []string { return s.serving().lists() }
