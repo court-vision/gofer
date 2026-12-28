@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/rs/zerolog"
 )
 
@@ -24,12 +25,13 @@ type night struct {
 	t       *testing.T
 	at      time.Time
 	down    map[string]string
+	gone    map[string]error // the same, by the error itself
 	refuses error
 	said    []string
 }
 
 func watching(t *testing.T, names ...string) *night {
-	n := &night{t: t, at: time.Date(2026, 12, 28, 2, 0, 0, 0, time.UTC), down: map[string]string{}}
+	n := &night{t: t, at: time.Date(2026, 12, 28, 2, 0, 0, 0, time.UTC), down: map[string]string{}, gone: map[string]error{}}
 	var services []Service
 	for _, name := range names {
 		services = append(services, Service{Name: name, URL: "http://" + name + ".test/health"})
@@ -46,7 +48,7 @@ func watching(t *testing.T, names ...string) *night {
 		if why := n.down[s.Name]; why != "" {
 			return errors.New(why)
 		}
-		return nil
+		return n.gone[s.Name]
 	}
 	return n
 }
@@ -169,6 +171,54 @@ func TestADiscordThatRefusesEverythingStopsTheWatcher(t *testing.T) {
 	if err := n.Run(t.Context()); !errors.Is(err, ErrRefused) {
 		t.Fatalf("Run = %v, want ErrRefused", err)
 	}
+}
+
+func TestWhoIsUpIsMeasured(t *testing.T) {
+	points, stop := metrics.Recording()
+	defer stop()
+	seen := 0
+	// measured lets that many rounds go by and wants those points of them.
+	n := watching(t, "api", "clock")
+	measured := func(rounds int, want ...string) {
+		t.Helper()
+		n.rounds(rounds)
+		var got []string
+		for _, p := range points()[seen:] {
+			said := fmt.Sprintf("%s %s %s", *p.Subject, p.Metric, p.Outcome)
+			if p.Why != nil {
+				said += ": " + *p.Why
+			}
+			if (p.Value != nil) != (p.Outcome == "ok") {
+				t.Errorf("%s: a value of %v", said, p.Value)
+			}
+			got = append(got, said)
+		}
+		seen += len(got)
+		n.want(got, want...)
+	}
+	const apiUp, clockUp = "api service.up ok", "clock service.up ok"
+	measured(1, apiUp, clockUp)
+	measured(9) // nothing has changed
+	measured(1, apiUp, clockUp)
+
+	n.gone["clock"] = refusal{status: 503, words: "nothing got done for 12 minutes"}
+	measured(1) // one miss settles nothing
+	measured(1, "clock service.up failed: answered 503")
+	n.gone["clock"] = errors.New("nothing listens there")
+	measured(7)
+	measured(1, apiUp)
+	measured(2, "clock service.up failed: no answer")
+
+	delete(n.gone, "clock")
+	measured(1)
+	measured(1, clockUp)
+
+	// A miss as its ten minutes are over: the point waits for an answer that settles it.
+	measured(5)
+	n.gone["api"] = errors.New("it hung up")
+	measured(1)
+	delete(n.gone, "api")
+	measured(1, apiUp)
 }
 
 func TestARoundThatIsStoppedSaysNothing(t *testing.T) {

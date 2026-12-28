@@ -33,7 +33,7 @@ var runs = metrics.New(metrics.Spec{
 // failing is the alert for so many failed runs of a job in a row. One failed run is noise: the next one is the retry.
 func failing(count int, jobs ...string) metrics.InARow {
 	return metrics.InARow{Count: count, Subjects: jobs, Level: metrics.Critical, Title: "A job of gofer's keeps failing",
-		Do: "Find it on the scheduler's timeline, on the dashboard's Overview: each failed run says what it was answered, and which " +
+		Do: "Find it on the scheduler's timeline, on the dashboard's Data page: each failed run says what it was answered, and which " +
 			"request to look for in the logs. If the service behind it is down, see its deploys on Railway."}
 }
 

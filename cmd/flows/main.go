@@ -96,7 +96,7 @@ func main() {
 
 	go func() {
 		log.Info().Str("port", cfg.Port).Str("backend", cfg.BackendURL).
-			Str("data_platform", cfg.DataPlatformURL).Str("features", cfg.FeaturesURL).Str("self", cfg.SelfURL).Msg("flows starting")
+			Str("data_platform", cfg.DataPlatformURL).Str("features", cfg.FeaturesURL).Bool("leagues", cfg.Leagues).Str("self", cfg.SelfURL).Msg("flows starting")
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatal().Err(err).Msg("flows server")
 		}

@@ -60,6 +60,52 @@ func TestOneDeviceIsEnoughForAPush(t *testing.T) {
 	}
 }
 
+func TestTryingOneDevice(t *testing.T) {
+	w := newWorld(t)
+	try := func(device DeviceID) (Sent, error) {
+		t.Helper()
+		n := alert(WayPush)
+		n.DeviceID = &device
+		return w.send(n)
+	}
+	w.push = http.StatusGone
+	if sent, err := try(2); err != nil || sent != (Sent{}) {
+		t.Fatalf("one that is gone: %+v, %v", sent, err)
+	}
+	if len(w.pushes) != 1 || len(w.db.recorded) != 1 || !w.db.recorded[0].Gone {
+		t.Errorf("%d pushes, recorded %+v", len(w.pushes), w.db.recorded)
+	}
+	if sent, err := try(3); err != nil || sent != (Sent{}) || len(w.pushes) != 1 {
+		t.Errorf("one that isn't the user's: %+v, %v, %d pushes", sent, err, len(w.pushes))
+	}
+	w.push = http.StatusCreated
+	if sent, err := try(2); err != nil || sent != (Sent{Devices: 1}) || w.pushes[1].url != w.laptop.Endpoint {
+		t.Errorf("one that takes it: %+v, %v, %s", sent, err, w.pushes[1].url)
+	}
+	if len(w.emails) != 0 {
+		t.Errorf("%d emails", len(w.emails))
+	}
+}
+
+// A notification that is still owed its email, and a device tried by the same key: each gets its own.
+func TestTryingADeviceSettlesNothingElse(t *testing.T) {
+	w := newWorld(t)
+	w.mail = http.StatusInternalServerError
+	if _, err := w.send(alert(WayBoth)); !errors.Is(err, ErrNotSent) || len(w.pushes) != 2 {
+		t.Fatalf("the email that fails: %v, %d pushes", err, len(w.pushes))
+	}
+	w.mail = http.StatusOK
+	emails := len(w.emails)
+	n, device := alert(WayPush), DeviceID(2)
+	n.DeviceID = &device
+	if sent, err := w.send(n); err != nil || sent != (Sent{Devices: 1}) || len(w.pushes) != 3 || len(w.emails) != emails {
+		t.Errorf("the device: %+v, %v, %d pushes, %d emails", sent, err, len(w.pushes), len(w.emails)-emails)
+	}
+	if sent, err := w.send(alert(WayBoth)); err != nil || sent != (Sent{Devices: 2, Email: true}) || len(w.pushes) != 3 {
+		t.Errorf("what was owed: %+v, %v, %d pushes", sent, err, len(w.pushes))
+	}
+}
+
 func TestEmailAloneAndBoth(t *testing.T) {
 	w := newWorld(t)
 	sent, err := w.send(alert(WayEmail))

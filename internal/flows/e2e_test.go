@@ -434,8 +434,27 @@ func objectState(t *testing.T, id string) map[string]string {
 
 func stateOf(t *testing.T, object, id string) map[string]string {
 	t.Helper()
-	q, _ := json.Marshal(map[string]string{"query": "SELECT key, value_utf8 FROM state WHERE service_name = '" + object + "' " +
-		"AND service_key = '" + strings.ReplaceAll(id, "'", "") + "'"})
+	state := map[string]string{}
+	for _, r := range query(t, "SELECT key, value_utf8 FROM state WHERE service_name = '"+object+"' AND service_key = '"+id+"'") {
+		state[r["key"]] = r["value_utf8"]
+	}
+	return state
+}
+
+// underWay is the invocation of an object's command that hasn't ended ("" when there is none).
+func underWay(t *testing.T, object, id, handler string) string {
+	t.Helper()
+	for _, r := range query(t, "SELECT id FROM sys_invocation WHERE target_service_name = '"+object+"' AND target_service_key = '"+id+
+		"' AND target_handler_name = '"+handler+"' AND status <> 'completed'") {
+		return r["id"]
+	}
+	return ""
+}
+
+// query asks Restate's SQL API for text columns.
+func query(t *testing.T, sql string) []map[string]string {
+	t.Helper()
+	q, _ := json.Marshal(map[string]string{"query": sql})
 	req, _ := http.NewRequest(http.MethodPost, admin+"/query", bytes.NewReader(q))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -445,19 +464,12 @@ func stateOf(t *testing.T, object, id string) map[string]string {
 	}
 	defer resp.Body.Close()
 	var out struct {
-		Rows []struct {
-			Key   string `json:"key"`
-			Value string `json:"value_utf8"`
-		} `json:"rows"`
+		Rows []map[string]string `json:"rows"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}
-	state := map[string]string{}
-	for _, r := range out.Rows {
-		state[r.Key] = r.Value
-	}
-	return state
+	return out.Rows
 }
 
 // cancelInvocation cancels a running invocation through the admin API, as an

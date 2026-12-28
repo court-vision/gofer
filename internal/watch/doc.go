@@ -7,5 +7,7 @@
 // public address, and so it can't say that Railway itself is down.
 //
 // It stands apart from what it watches: it posts to Discord by itself, not through the
-// notifier or the metrics proxy, needs no database, and keeps what it knows in memory.
+// notifier or the metrics proxy, needs no database, and keeps what it knows in memory. It
+// sends the metrics proxy who is up too, for the ops dashboard to draw, and goes by nothing
+// that comes of it.
 package watch
