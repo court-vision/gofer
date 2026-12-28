@@ -390,7 +390,7 @@ plus `retry: 2000` when it opens, a `: ping` comment every 20 s, and an end afte
 | `LIVE_WIRE_TOKEN` | required | What the clock sends with each sheet and each batch of plays. |
 | `PORT` | `8083` | Railway injects it. |
 | `LIVE_WIRE_ORIGINS` | `https://www.courtvision.dev,https://courtvision.dev,http://localhost:3000` | Pages allowed to open a stream. |
-| `LIVE_WIRE_MAX_STREAMS` / `LIVE_WIRE_MAX_PER_ADDR` | `2000` / `8` | Caps (503 / 429 past them, with `Retry-After`). |
+| `LIVE_WIRE_MAX_STREAMS` / `LIVE_WIRE_MAX_PER_ADDR` | `2000` / `8` | Caps (503 / 429 past them, with `Retry-After`). Each tab a full wire turns away is logged as `wire_full`. |
 | `LIVE_WIRE_BUFFER` | `64` | Events a stream may fall behind before it is cut. |
 | `LIVE_WIRE_HEARTBEAT` / `LIVE_WIRE_STREAM_LIFE` | `20s` / `10m` | |
 | `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy ([moxie](https://github.com/court-vision/moxie)): its private URL, and its bearer. Without both, nothing is measured. |
