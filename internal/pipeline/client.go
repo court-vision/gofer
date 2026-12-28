@@ -119,10 +119,10 @@ func RestUntil(body string) time.Time {
 // isn't that JSON, is nil.
 func ReportedError(body string) error {
 	var env struct {
-		Status  string `json:"status"`
-		Message string `json:"message"`
+		Status  dataplatform.APIStatus `json:"status"`
+		Message string                 `json:"message"`
 	}
-	if json.Unmarshal([]byte(body), &env) != nil || env.Status != "error" {
+	if json.Unmarshal([]byte(body), &env) != nil || env.Status != dataplatform.APIStatusError {
 		return nil
 	}
 	if env.Message == "" {
