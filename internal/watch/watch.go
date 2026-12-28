@@ -25,8 +25,8 @@ const (
 	stuck = 5 * Every
 	// linesMax is how many lines wait for Discord. Past it the oldest go.
 	linesMax = 200
-	// refused is said in the place of a message that Discord won't have.
-	refused = "⚠️ I had news, and Discord refused the message. It is in the watcher's log on Railway."
+	// refused takes the place of a line's why when Discord won't have it.
+	refused = " (Discord refused the rest: it is in the watcher's log)"
 )
 
 // service is what the watcher knows of one.
@@ -38,10 +38,12 @@ type service struct {
 	downFrom time.Time
 }
 
-// line is something to say, and when it was so.
+// line is something to say, and when it was so. The text is our own words, and why may
+// hold a service's.
 type line struct {
 	at   time.Time
 	text string
+	why  string
 }
 
 // Watcher asks the services in rounds. Only Run's goroutine touches services and unsaid.
@@ -108,7 +110,8 @@ func (w *Watcher) Round(ctx context.Context) error {
 	}
 	if !w.started {
 		w.started = true
-		w.say(now, w.hello(answers))
+		text, why := w.hello(answers)
+		w.say(now, text, why)
 	}
 	err := w.post(ctx, now)
 	w.mu.Lock()
@@ -137,46 +140,54 @@ func (w *Watcher) heed(s *service, answer error, now time.Time) {
 	if s.down {
 		s.downFrom = s.since
 		w.log.Error().Str("target", s.Name).Str("why", answer.Error()).Msg("down")
-		w.say(now, fmt.Sprintf("🔴 **%s** is down: %s", s.Name, answer))
+		w.say(now, fmt.Sprintf("🔴 **%s** is down", s.Name), ": "+answer.Error())
 		return
 	}
 	lasted := s.since.Sub(s.downFrom)
 	w.log.Info().Str("target", s.Name).Dur("lasted", lasted).Msg("back")
-	w.say(now, fmt.Sprintf("🟢 **%s** is back, after %s", s.Name, minutes(lasted)))
+	w.say(now, fmt.Sprintf("🟢 **%s** is back, after %s", s.Name, minutes(lasted)), "")
 }
 
 // hello is the first line: it shows that a message arrives, and who is up. A watcher
 // that starts while something is down has forgotten what it said before.
-func (w *Watcher) hello(answers []error) string {
+func (w *Watcher) hello(answers []error) (text, why string) {
 	var not []string
 	for i, s := range w.services {
 		if answers[i] != nil {
 			not = append(not, "**"+s.Name+"** ("+answers[i].Error()+")")
 		}
 	}
+	text = fmt.Sprintf("👀 Watching %d services from now on.", len(w.services))
 	if len(not) == 0 {
-		return fmt.Sprintf("👀 Watching %d services from now on. All of them are up.", len(w.services))
+		return text + " All of them are up.", ""
 	}
-	return fmt.Sprintf("👀 Watching %d services from now on. No good answer yet from %s.",
-		len(w.services), strings.Join(not, ", "))
+	return text, " No good answer yet from " + strings.Join(not, ", ") + "."
 }
 
-func (w *Watcher) say(at time.Time, text string) {
-	w.unsaid = append(w.unsaid, line{at: at, text: text})
+func (w *Watcher) say(at time.Time, text, why string) {
+	w.unsaid = append(w.unsaid, line{at: at, text: text, why: why})
 	if over := len(w.unsaid) - linesMax; over > 0 {
 		w.unsaid = w.unsaid[over:]
 	}
 }
 
-// post sends the lines that wait, as few messages as they fit in, oldest first. One that
-// Discord refuses for good makes way for the next, or everything after it would wait.
+// post sends the lines that wait, as few messages as they fit in, oldest first. Of a
+// message that Discord refuses for good, the first line goes alone, and without its why if
+// that is what is refused: no news is lost, and none waits behind it.
 func (w *Watcher) post(ctx context.Context, now time.Time) error {
 	for len(w.unsaid) > 0 {
 		text, took := message(w.unsaid, now)
 		err := w.tell(ctx, text)
+		if errors.Is(err, ErrRefused) && took > 1 {
+			text, took = message(w.unsaid[:1], now)
+			err = w.tell(ctx, text)
+		}
 		if errors.Is(err, ErrRefused) {
 			w.log.Error().Str("text", text).Msg("refused")
-			err = w.tell(ctx, refused)
+			first := w.unsaid[0]
+			first.why = refused
+			text, _ = message([]line{first}, now)
+			err = w.tell(ctx, text)
 		}
 		if err != nil {
 			w.log.Error().Str("why", err.Error()).Int("lines", len(w.unsaid)).Msg("not told")
@@ -197,7 +208,7 @@ func (w *Watcher) post(ctx context.Context, now time.Time) error {
 func message(lines []line, now time.Time) (string, int) {
 	text := ""
 	for i, l := range lines {
-		add := l.text
+		add := l.text + l.why
 		if age := now.Sub(l.at); age >= late {
 			add += " (" + minutes(age) + " ago)"
 		}
