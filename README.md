@@ -318,7 +318,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 
 ## The notifier
 
-`cmd/notifier` sends one notification to one user, for any service that asks, in any language. It is the sending half of cv-core's Python alert sender: it knows how to reach someone, and what an alert says stays with the service that knows what happened. The users' own alerts still go through cv-core, and move here one kind at a time.
+`cmd/notifier` sends one notification to one user, for any service that asks, in any language. It is the one place that sends anything: it knows how to reach someone, and what an alert says stays with the service that knows what happened.
 
 ```
  a service that has something to say
@@ -332,6 +332,8 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 - **The call** is `Notification` in, `Sent` out, in [`internal/notify/contract.go`](internal/notify/contract.go) and nowhere else. `go run ./cmd/notifier contract` prints the OpenAPI document that [Huma](https://huma.rocks) makes of those types, and CI publishes it to typestry as `notifier`, which writes the callers' types. Huma stays at v2.39 while the images build with Go 1.25: v2.40 needs 1.26.
 - **How it goes** is `by`: `push`, `email`, `both`, or `pick`, the user's own choice for that `kind` of alert (the team's, else the account's, else the account's one choice for them all, else email). Switched off, nothing goes and the answer says so.
 - **A push that no device takes goes by email**, so nothing is lost for want of a phone. By `both`, an email that fails is a failure whatever the push did.
+- **To one device** (`device_id`) is for trying it, as the Account page's test does: that one gets the push or nothing goes, and the answer says which.
+- **`GET /v1/push-key`** is the key that a browser subscribes with, made from `VAPID_PRIVATE_KEY`, so there is one setting and its two halves can't drift apart.
 - **Asked again, it arrives once.** The service remembers each `key` for a day, in memory, and what of it went: a second ask gets what is missing. Callers share the keys, so each starts its own with its name (`moxie/...`). After a restart Resend still refuses a second email under the key, and a push replaces the first by its tag.
 - **It never tries again by itself.** `502` (nothing could go out, or by `both` the email couldn't) and `503` (the user can't be looked up) are worth asking again with the same key. A `4xx` isn't.
 - **With Postgres down** it still reaches the owners (`OPS_ALERT_USER_IDS`): it keeps their address, devices and picks, read as it starts and again on each send to them. `/health` answers `503` until it has read them once, so a build deployed while Postgres is down doesn't replace the one that knows them.
@@ -344,7 +346,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 | `NOTIFIER_TOKEN` | required | What a caller shows. |
 | `DATABASE_URL` | required | The shared database, as the user that [`internal/notify/role.sql`](internal/notify/role.sql) makes. It connects for each send and keeps nothing open. |
 | `RESEND_API_KEY` | required | Without it an email can't go, so the service doesn't start. |
-| `VAPID_PRIVATE_KEY` | required | The push key the devices subscribed with: the backend's. |
+| `VAPID_PRIVATE_KEY` | required | The key that signs the pushes: 32 bytes in base64url (`openssl rand 32 \| basenc --base64url \| tr -d =`). The devices subscribed with its public half, so with another key each has to turn push on again. |
 | `OPS_ALERT_USER_IDS` | none | The owners, comma separated. |
 | `NOTIFICATION_FROM_EMAIL` | `alerts@courtvision.dev` | |
 | `VAPID_SUBJECT` | `https://www.courtvision.dev` | Whom a push service may write to about the pushes. |

@@ -11,7 +11,7 @@ import (
 	"github.com/court-vision/moxie/clients/go/metrics"
 )
 
-const token = "a-token"
+const token, publicKey = "a-token", "the-public-half"
 
 func call(t *testing.T, h http.Handler, shown, body string) (int, map[string]any) {
 	t.Helper()
@@ -50,6 +50,9 @@ func TestTheCall(t *testing.T) {
 		"a kind there isn't":   {body: strings.Replace(good, `"push"`, `"pick","kind":"weather"`, 1), status: 422},
 		"a pick of no kind":    {body: strings.Replace(good, `"push"`, `"pick"`, 1), status: 422},
 		"a pick":               {body: strings.Replace(good, `"push"`, `"pick","kind":"late_scratch","team_id":7`, 1), status: 200},
+		"to one device":        {body: strings.Replace(good, `"by"`, `"device_id":1,"by"`, 1), status: 200},
+		"to it by email":       {body: strings.Replace(good, `"by":"push"`, `"device_id":1,"by":"both"`, 1), status: 422},
+		"to no device":         {body: strings.Replace(good, `"by"`, `"device_id":0,"by"`, 1), status: 422},
 		"nothing went":         {change: func(w *world) { w.down = true }, body: good, status: 502},
 		"the database is down": {change: func(w *world) { w.db.down = true }, body: good, status: 503},
 	} {
@@ -65,7 +68,7 @@ func TestTheCall(t *testing.T) {
 			case "-":
 				shown = ""
 			}
-			status, said := call(t, NewHandler(token, w.sender.Send, w.sender.KnowOwners), shown, c.body)
+			status, said := call(t, NewHandler(token, publicKey, w.sender.Send, w.sender.KnowOwners), shown, c.body)
 			if status != c.status {
 				t.Fatalf("%d %v", status, said)
 			}
@@ -80,8 +83,21 @@ func TestTheCall(t *testing.T) {
 	}
 }
 
-func TestOnlyTheCallAndHealthAreServed(t *testing.T) {
-	h := NewHandler(token, nil, func(context.Context) bool { return true })
+func TestThePushKeyIsForWhoHasTheToken(t *testing.T) {
+	h := NewHandler(token, publicKey, nil, nil)
+	for shown, want := range map[string]int{"Bearer " + token: 200, "Bearer another": 401, "": 401} {
+		r, w := httptest.NewRequest(http.MethodGet, "/v1/push-key", nil), httptest.NewRecorder()
+		r.Header.Set("Authorization", shown)
+		h.ServeHTTP(w, r)
+		var said PushKey
+		if err := json.Unmarshal(w.Body.Bytes(), &said); err != nil || w.Code != want || (said.PublicKey == publicKey) != (want == 200) {
+			t.Errorf("%q: %d %s, %v", shown, w.Code, w.Body, err)
+		}
+	}
+}
+
+func TestOnlyTheCallsAndHealthAreServed(t *testing.T) {
+	h := NewHandler(token, publicKey, nil, func(context.Context) bool { return true })
 	for path, want := range map[string]int{"/health": 200, "/docs": 404, "/openapi.json": 404, "/schemas/Sent.json": 404, "/": 404} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
@@ -95,7 +111,7 @@ func TestEachCallIsMeasured(t *testing.T) {
 	measured, stop := metrics.Recording()
 	defer stop()
 	w := newWorld(t)
-	h := NewHandler(token, w.sender.Send, w.sender.KnowOwners)
+	h := NewHandler(token, publicKey, w.sender.Send, w.sender.KnowOwners)
 	const good = `{"key":"k","user_id":1,"by":"push","title":"Wembanyama is out","body":"He is out."}`
 	call(t, h, "Bearer "+token, good)
 	call(t, h, "", good)
@@ -121,7 +137,7 @@ func TestHealthyOnceTheOwnersAreKnown(t *testing.T) {
 	w.restart(t, 1, 99) // nobody is 99, which is no reason to be down for ever
 	health := func() int {
 		got := httptest.NewRecorder()
-		NewHandler(token, w.sender.Send, w.sender.KnowOwners).ServeHTTP(got, httptest.NewRequest(http.MethodGet, "/health", nil))
+		NewHandler(token, publicKey, w.sender.Send, w.sender.KnowOwners).ServeHTTP(got, httptest.NewRequest(http.MethodGet, "/health", nil))
 		return got.Code
 	}
 	if got := health(); got != http.StatusServiceUnavailable {
