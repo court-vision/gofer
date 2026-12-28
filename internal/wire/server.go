@@ -9,8 +9,10 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/rs/zerolog"
 )
 
@@ -37,7 +39,10 @@ type Server struct {
 	heartbeat time.Duration
 	life      time.Duration
 	log       zerolog.Logger
-	now       func() time.Time // a sheet's arrival, for lag_ms
+	now       func() time.Time // when a change goes out, for its age
+
+	playsMu sync.Mutex
+	newest  newest
 }
 
 // NewServer makes the wire's server over hub.
@@ -54,12 +59,13 @@ func NewServer(hub *Hub, cfg Config, log zerolog.Logger) *Server {
 		life:      cfg.Life,
 		log:       log,
 		now:       time.Now,
+		newest:    newest{},
 	}
 }
 
-// Handler routes the wire's requests.
+// Handler routes the wire's requests, and times each.
 func (s *Server) Handler() http.Handler {
-	return noBody(s.routes())
+	return metrics.Requests(noBody(s.routes()))
 }
 
 // noBody refuses a GET or HEAD that says it carries a body. Go reads such a
@@ -157,6 +163,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		}
 		return rc.Flush()
 	}
+	began, lived := time.Now(), false
+	defer func() { streamed(topics, time.Since(began), s.hub.whyEnded(st, lived)) }()
 	// The browser waits 2 s before it reconnects, after any end.
 	open := append([]byte("retry: 2000\n\n"), first...)
 	if write(open) != nil {
@@ -174,6 +182,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case <-st.gone: // cut for falling behind, or the wire is shutting down
 			return
 		case <-end.C:
+			lived = true
 			return
 		case f := <-st.frames:
 			if write(f) != nil {
@@ -229,6 +238,12 @@ func (s *Server) plays(w http.ResponseWriter, r *http.Request) {
 	plays := 0
 	for _, c := range changes {
 		plays += len(c.Plays)
+		s.playsMu.Lock()
+		happened, isNew := s.newest.played(c)
+		s.playsMu.Unlock()
+		if isNew && p.Sent > 0 {
+			pushes.OK(metrics.On("plays"), metrics.Took(max(0, s.now().Sub(happened))))
+		}
 	}
 	s.log.Info().
 		Str("event", "wire_plays_published").
@@ -268,6 +283,9 @@ func (s *Server) sheet(w http.ResponseWriter, r *http.Request) {
 		Int("sheet_bytes", p.Sheet)
 	if lag, ok := lagMs(sheet.WrittenAt, s.now()); ok {
 		ev = ev.Int64("lag_ms", lag)
+		if p.Streams > 0 && !p.Change.Empty() {
+			pushes.OK(metrics.On("sheet"), metrics.Value(float64(max(0, lag))))
+		}
 	}
 	ev.Msg("wire_published")
 

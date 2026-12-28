@@ -68,7 +68,7 @@ gofer/
 │   ├── notify/                # The notification service: its contract, the sender, push, email, the database and its user (role.sql)
 │   ├── wire/                  # The live wire: sheet diffs, topics, the stream hub and server, and the clock's forwarder
 │   ├── flows/                 # The durable flows Restate runs (pickups, stream lanes, asks, game nights, outside sources, leagues, settings), their steps' clients, registration
-│   └── logger/logger.go       # zerolog setup (JSON or console)
+│   └── logger/                # zerolog setup (JSON or console), and the same for libraries that write to slog
 ├── Dockerfile.clock           # One per service (Railway: RAILWAY_DOCKERFILE_PATH)
 ├── Dockerfile.live-wire
 ├── Dockerfile.notifier
@@ -385,8 +385,17 @@ plus `retry: 2000` when it opens, a `: ping` comment every 20 s, and an end afte
 | `LIVE_WIRE_MAX_STREAMS` / `LIVE_WIRE_MAX_PER_ADDR` | `2000` / `8` | Caps (503 / 429 past them, with `Retry-After`). |
 | `LIVE_WIRE_BUFFER` | `64` | Events a stream may fall behind before it is cut. |
 | `LIVE_WIRE_HEARTBEAT` / `LIVE_WIRE_STREAM_LIFE` | `20s` / `10m` | |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy ([moxie](https://github.com/court-vision/moxie)): its private URL, and its bearer. Without both, nothing is measured. |
 
 The wire also serves `GET /health` and `GET /status` (streams, sheets taken, the held sheet), and logs one `wire_published` line per sheet (`kind`, what changed, `finals`, `streams`, `bytes`, `lag_ms` from the sheet's newest write to its arrival) and one `wire_plays_published` per batch of plays (`changes`, `plays`, `sent`, `bytes`). The clock logs `live_wire_forward_failed` when a sheet or the plays (`what`) do not get through, and `live_wire_answer_unread` when an answer can't be read.
+
+**What it measures**, by [moxie's Go client](https://github.com/court-vision/moxie/tree/main/clients/go), which is in `cmd/notifier` too:
+
+| Metric | One point for | Its value |
+|---|---|---|
+| `api.request` | each request, by route. A stream's counts as its first bytes go out | how long the answer took |
+| `wire.push` | a sheet (`sheet`) or a game's plays (`plays`) that went to at least one stream | how old the change was: since the sheet's newest write, or since its latest play happened. A correction of an old play isn't one |
+| `wire.stream` | a stream, as it ends, by the kinds of topics it was on (`sheet`, `plays`, `game`). The label `end` says why: `left`, `life`, `behind` or `closing` | how long it was open |
 
 Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-wire`, `LIVE_WIRE_TOKEN` set, a public domain; on the clock's service, `LIVE_WIRE_URL` (the wire's private URL, `http://<service>.railway.internal:<port>`) and `LIVE_WIRE_TOKEN` (a reference to the wire's). Run it locally with `LIVE_WIRE_TOKEN=dev go run ./cmd/live-wire`.
 
@@ -411,6 +420,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 - **With Postgres down** it still reaches the owners (`OPS_ALERT_USER_IDS`): it keeps their address, devices and picks, read as it starts and again on each send to them. `/health` answers `503` until it has read them once, so a build deployed while Postgres is down doesn't replace the one that knows them.
 - **A device that is gone** (`404` or `410`) has its row deleted, and so has one whose endpoint isn't one of the browser vendors' push services, which is never posted to. Other failures are counted on the row.
 - **No address and no endpoint is logged**, nor in an error it answers.
+- **Each call is measured** as `api.request`: how long it took and what it was answered.
 
 | Notifier variable | Default | Description |
 |---|---|---|
@@ -421,6 +431,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 | `OPS_ALERT_USER_IDS` | none | The owners, comma separated. |
 | `NOTIFICATION_FROM_EMAIL` | `alerts@courtvision.dev` | |
 | `VAPID_SUBJECT` | `https://www.courtvision.dev` | Whom a push service may write to about the pushes. |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy: its private URL, and its bearer. Without both, nothing is measured. |
 | `PORT` | `8084` | Railway injects it. |
 
 Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notifier`, the variables above, health check `/health` and a public domain, so that an outside monitor can ask `/health` too. Callers use the private one. Give it 45 seconds to drain, so a deploy doesn't cut off a send. Tests: `go test ./internal/notify/` plays the push services and Resend itself. `NOTIFIER_TEST_DATABASE_URL`, a superuser on a throwaway Postgres, adds the queries, run as the user that `role.sql` makes.
