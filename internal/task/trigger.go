@@ -114,7 +114,7 @@ func (t *TriggerTask) RunWith(ctx context.Context, body []byte) error {
 			result.Attempts,
 			errMsg,
 			result.ResponseBody,
-			true,
+			true, // every run here is a clock's
 		)
 	}
 

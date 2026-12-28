@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gofer/internal/scheduler"
+	"gofer/internal/working"
 
 	"github.com/rs/zerolog"
 )
@@ -31,6 +32,8 @@ func New(port string, sched *scheduler.Scheduler, log zerolog.Logger) *Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", s.handleHealth)
 	mux.HandleFunc("GET /status", s.handleStatus)
+	// For the watcher: 503 once the clocks have stood still for a while, which /health doesn't tell.
+	mux.HandleFunc("GET /working", working.Handler(sched.LastDone))
 
 	s.httpServer = &http.Server{
 		Addr:         ":" + port,

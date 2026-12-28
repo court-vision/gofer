@@ -47,24 +47,23 @@ type Services struct {
 	Features     *Features
 	Metrics      *Metrics
 	Leagues      bool // LEAGUES_IN_FLOWS: our copy of each fantasy league is kept
+
+	// LastRead is when an outside source was last read (zero: not yet), which goes on every
+	// few minutes, day and night.
+	LastRead func() time.Time
 }
 
 // Connect makes the clients for the addresses cfg has. Each look and each run of a job
 // is reported to the data platform.
 func Connect(cfg Config, log zerolog.Logger) Services {
 	reports := reporter.New(strings.TrimRight(cfg.DataPlatformURL, "/"), cfg.Token, log)
-	if cfg.HeartbeatURL != "" {
-		if err := reports.SetHeartbeat(cfg.HeartbeatURL); err != nil {
-			// As on the clock: the monitor then hears nothing, and says so
-			log.Error().Str("event", "heartbeat_off").Err(err).Msg("HEARTBEAT_URL refused: the heartbeat is off")
-		}
-	}
 	return Services{
 		Backend:      NewBackend(cfg.BackendURL, cfg.Token, reports),
 		DataPlatform: NewDataPlatform(cfg.DataPlatformURL, cfg.Token, reports),
 		Features:     NewFeatures(cfg.FeaturesURL, cfg.FeaturesToken, reports),
 		Metrics:      NewMetrics(cfg.MetricsURL, cfg.MetricsToken, reports),
 		Leagues:      cfg.Leagues,
+		LastRead:     reports.LastDone,
 	}
 }
 

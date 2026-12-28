@@ -167,3 +167,19 @@ func TestARestingTickIsPassedOver(t *testing.T) {
 		t.Errorf("after the rest, status = %+v; want a recorded run", st)
 	}
 }
+
+// LastDone is a run that ended well, not one that failed.
+func TestLastDoneIsARunThatEndedWell(t *testing.T) {
+	s := New(zerolog.Nop())
+	if err := s.Register(JobDef{Name: "availability", Schedule: "*/2 * * * *", Task: &recordTask{}}); err != nil {
+		t.Fatal(err)
+	}
+	s.finish("availability", time.Now(), errors.New("refused"))
+	if at := s.LastDone(); !at.IsZero() {
+		t.Fatalf("LastDone = %s, want never", at)
+	}
+	s.finish("availability", time.Now(), nil)
+	if at := s.LastDone(); time.Since(at) > time.Minute {
+		t.Fatalf("LastDone = %s, want just now", at)
+	}
+}

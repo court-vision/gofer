@@ -90,6 +90,7 @@ type Scheduler struct {
 	cancel  context.CancelFunc
 	mu      sync.RWMutex
 	states  map[string]*jobState // keyed by job name
+	done    time.Time            // LastDone
 	log     zerolog.Logger
 	started time.Time
 }
@@ -169,6 +170,9 @@ func (s *Scheduler) finish(name string, start time.Time, err error) {
 	st.lastRun, st.lastDuration, st.lastResult, st.lastError = &now, now.Sub(start), result, said
 	st.runCount++
 	st.recentRuns = appendRun(st.recentRuns, RecentRun{TriggeredAt: start, Duration: st.lastDuration, Result: result})
+	if err == nil {
+		s.done = now
+	}
 	s.mu.Unlock()
 	if err != nil {
 		s.log.Error().Str("job", name).Err(err).Msg("job_failed")
@@ -237,6 +241,13 @@ func (s *Scheduler) Statuses() []JobStatus {
 	}
 
 	return statuses
+}
+
+// LastDone is when a run last ended well (zero: not yet).
+func (s *Scheduler) LastDone() time.Time {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.done
 }
 
 // JobCount returns the number of registered jobs.
