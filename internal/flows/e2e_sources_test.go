@@ -22,8 +22,6 @@ import (
 	"github.com/court-vision/typestry/go/metrics"
 )
 
-const preGameJob = "pre-game" // a job of the calendar
-
 func text(s string) *string { return &s }
 
 // held is what an answer waits for (after), and what lets it go: the test, or its end, so

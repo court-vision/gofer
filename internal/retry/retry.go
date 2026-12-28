@@ -164,13 +164,19 @@ func Do(ctx context.Context, client *http.Client, req *http.Request, cfg Config,
 }
 
 // discardMax is how much of an answer that isn't kept is read so that its
-// connection can be used again; a longer one costs the connection.
-const discardMax = 64 << 10
+// connection can be used again, and discardFor how long that may take; an answer
+// longer or slower than that costs the connection.
+const (
+	discardMax = 64 << 10
+	discardFor = 250 * time.Millisecond
+)
 
 // discard reads out and closes the answer to an attempt that is made again. An
 // answer left open would hold its connection until the client's timeout. Its
 // headers can still be read (Retry-After).
 func discard(resp *http.Response) {
+	late := time.AfterFunc(discardFor, func() { _ = resp.Body.Close() }) // which ends the read
+	defer late.Stop()
 	_, _ = io.CopyN(io.Discard, resp.Body, discardMax)
 	_ = resp.Body.Close()
 }

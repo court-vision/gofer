@@ -200,3 +200,32 @@ func TestDoLetsGoOfTheAnswersItDoesNotKeep(t *testing.T) {
 		t.Errorf("%d connections for %d attempts, want 1", n, res.Attempts)
 	}
 }
+
+// An answer that stalls halfway is let go of, and the next attempt made.
+func TestDoDoesNotWaitForAnAnswerThatStalls(t *testing.T) {
+	var asked atomic.Int32
+	stalled := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked.Add(1) > 1 {
+			return
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("half"))
+		w.(http.Flusher).Flush()
+		<-stalled
+	}))
+	defer srv.Close()
+	defer close(stalled)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequest(http.MethodPost, srv.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res := Do(ctx, srv.Client(), req, fastCfg(1), zerolog.New(io.Discard))
+	if res.Response == nil || res.Response.StatusCode != http.StatusOK || res.Attempts != 2 {
+		t.Fatalf("after a stalled answer: %+v", res)
+	}
+	_ = res.Response.Body.Close()
+}

@@ -78,6 +78,8 @@ func TestARunIsRecordedAndNeverOverlapsItself(t *testing.T) {
 	rt.mu.Unlock()
 	close(rt.block) // later ticks run straight through
 	waitFor(t, "a success recorded", func() bool { st := s.Statuses()[0]; return st.LastResult == "success" && st.LastError == "" })
+	rt.mu.Lock()
+	defer rt.mu.Unlock() // ticks go on until the shutdown
 	if rt.most != 1 {
 		t.Errorf("%d runs at once", rt.most)
 	}
