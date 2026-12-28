@@ -131,8 +131,8 @@ func TestAWebhookDiscordDoesntKnowStopsTheWatcher(t *testing.T) {
 	}
 }
 
-func TestAMessageDiscordRefusesMakesWay(t *testing.T) {
-	n := watching(t, "api", "moxie")
+func TestWhatDiscordRefusesLosesNoNews(t *testing.T) {
+	n := watching(t, "api", "moxie", "website")
 	n.rounds(1)
 	var took []string
 	busy := false
@@ -146,15 +146,21 @@ func TestAMessageDiscordRefusesMakesWay(t *testing.T) {
 		took = append(took, text)
 		return nil
 	}
-	n.down["api"], busy = "answered 503, odd", true
+	n.down["api"], n.down["moxie"], busy = "answered 503", "odd", true
+	n.down["website"] = "answered 502"
 	n.rounds(2)
-	n.want(took) // not even that a message was refused could be said
+	n.want(took)
 	busy = false
 	n.rounds(1)
-	n.want(took, refused)
-	n.down["moxie"] = "answered 503"
-	n.rounds(2)
-	n.want(took, refused, "🔴 **moxie** is down: answered 503")
+	want := []string{
+		"🔴 **api** is down: answered 503",
+		"🔴 **moxie** is down" + refused,
+		"🔴 **website** is down: answered 502",
+	}
+	n.want(took, want...)
+	delete(n.down, "api")
+	n.rounds(3)
+	n.want(took, append(want, "🟢 **api** is back, after 3 minutes")...)
 }
 
 func TestADiscordThatRefusesEverythingStopsTheWatcher(t *testing.T) {
