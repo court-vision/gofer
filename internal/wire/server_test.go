@@ -293,6 +293,20 @@ func TestOtherPagesAndTooManyStreamsAreRefused(t *testing.T) {
 	}
 }
 
+func TestAFullWireSaysSoInItsLogs(t *testing.T) {
+	w := newWire(t, func(c *Config) { c.MaxStreams = 1 })
+	w.open(t, "")
+	resp, _ := w.open(t, "")
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("one stream too many: %d", resp.StatusCode)
+	}
+	w.hub.CloseAll()
+	w.srv.Close() // so nobody writes the logs any more
+	if logs := w.logs.String(); !strings.Contains(logs, `"event":"wire_full","streams":1`) {
+		t.Errorf("%s", logs)
+	}
+}
+
 func TestOnlyTheClockSendsSheets(t *testing.T) {
 	w := newWire(t, nil)
 	for _, auth := range []string{"", "Bearer nope", token} {
