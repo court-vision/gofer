@@ -20,6 +20,7 @@ import (
 	"gofer/internal/logger"
 	"gofer/internal/working"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/restatedev/sdk-go/server"
 )
 
@@ -30,6 +31,7 @@ func main() {
 		os.Exit(1)
 	}
 	log := logger.Named("flows", cfg.LogLevel, cfg.LogJSON)
+	metrics.Start(metrics.Settings{Service: "flows", URL: cfg.MetricsURL, Token: cfg.MetricsToken, Log: logger.Slog(log)})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -114,6 +116,7 @@ func main() {
 	if err := srv.Shutdown(shutdown); err != nil {
 		log.Error().Err(err).Msg("flows shutdown")
 	}
+	metrics.Stop(3 * time.Second)
 	log.Info().Msg("flows stopped")
 	if code != 0 {
 		cancel()

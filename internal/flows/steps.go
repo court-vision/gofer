@@ -11,9 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"gofer/internal/pipeline"
 	"gofer/internal/reporter"
 
 	"github.com/court-vision/typestry/go/backend"
+	"github.com/google/uuid"
 	restate "github.com/restatedev/sdk-go"
 )
 
@@ -48,7 +50,7 @@ type client struct {
 	Token   string
 	HTTP    *http.Client
 
-	reports *reporter.Reporter // nil: calls aren't reported
+	reports *reporter.Reporter // nil: its calls aren't measured
 	job     string             // the job a call is reported as ("": it isn't)
 	clocks  bool               // the call is what a clock's beat asked for, so its success is the flows' working (Services.LastRead)
 	again   bool               // a call that fails is asked again, and isn't a run of the job: how the step ended is (toItsEnd)
@@ -58,10 +60,9 @@ func newClient(baseURL, token string, reports *reporter.Reporter) client {
 	return client{BaseURL: strings.TrimRight(baseURL, "/"), Token: token, HTTP: &http.Client{}, reports: reports}
 }
 
-// as is the client for a call that is a run of a job: the data platform hears how
-// it went, as it hears of the clock's (nba.cron_job_runs, whose streaks of failures
-// alert). Reports are sent as each call ends and nothing waits for them. They
-// aren't journaled, so a replay, which makes no call, reports nothing.
+// as is the client for a call that is a run of a job, which is measured as the clock's
+// are (reporter: several failed in a row alert). A run is noted as its call ends, and
+// nothing waits for that. It isn't journaled, so a replay, which makes no call, notes nothing.
 func (c client) as(job string) client {
 	c.job = job
 	return c
@@ -121,6 +122,8 @@ func (c client) send(ctx context.Context, limit time.Duration, route string, bod
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.Token)
+	request := uuid.NewString()
+	req.Header.Set(pipeline.CorrelationHeader, request) // which the other side logs
 	start := time.Now()
 	status, raw, err := c.do(req)
 	if err != nil {
@@ -133,7 +136,7 @@ func (c client) send(ctx context.Context, limit time.Duration, route string, bod
 		}
 	}
 	if err == nil || !c.again {
-		c.report(start, status, raw, err)
+		c.report(reporter.Run{At: start, Request: request, Status: status, Answer: string(raw), Err: err})
 	}
 	if err != nil {
 		if status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
@@ -163,24 +166,15 @@ func (c client) gaveUp(start time.Time, err error) {
 	if refused := restate.AsTerminalError(err); refused != nil && refused.Code() >= 400 && refused.Code() < 500 {
 		status = int(refused.Code())
 	}
-	c.report(start, status, nil, err)
+	c.report(reporter.Run{At: start, Status: status, Err: err})
 }
 
-func (c client) report(start time.Time, status int, raw []byte, err error) {
+func (c client) report(run reporter.Run) {
 	if c.reports == nil || c.job == "" {
 		return
 	}
-	result, end := "success", time.Now()
-	var code *int
-	if status != 0 {
-		code = &status
-	}
-	var said *string
-	if err != nil {
-		text := err.Error()
-		result, said = "failure", &text
-	}
-	c.reports.Report(c.job, start, end, end.Sub(start).Milliseconds(), result, code, 1, said, string(raw), c.clocks)
+	run.Job, run.Took, run.Tries, run.FromClock = c.job, time.Since(run.At), 1, c.clocks
+	c.reports.Report(run)
 }
 
 // Backend is the backend's step routes, with the pipeline token.

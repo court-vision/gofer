@@ -47,6 +47,8 @@ type Server struct {
 
 // NewServer makes the wire's server over hub.
 func NewServer(hub *Hub, cfg Config, log zerolog.Logger) *Server {
+	pushes()
+	streams()
 	origins := make(map[string]bool, len(cfg.Origins))
 	for _, o := range cfg.Origins {
 		origins[o] = true
@@ -246,7 +248,7 @@ func (s *Server) plays(w http.ResponseWriter, r *http.Request) {
 		happened, isNew := s.newest.played(c)
 		s.playsMu.Unlock()
 		if isNew && p.Each[i] > 0 {
-			pushes.OK(metrics.On("plays"), metrics.Took(max(0, s.now().Sub(happened))))
+			pushes().OK(metrics.On("plays"), metrics.Took(max(0, s.now().Sub(happened))))
 		}
 	}
 	s.log.Info().
@@ -288,7 +290,7 @@ func (s *Server) sheet(w http.ResponseWriter, r *http.Request) {
 	if lag, ok := lagMs(sheet.WrittenAt, s.now()); ok {
 		ev = ev.Int64("lag_ms", lag)
 		if p.Streams > 0 && !p.Change.Empty() {
-			pushes.OK(metrics.On("sheet"), metrics.Value(float64(max(0, lag))))
+			pushes().OK(metrics.On("sheet"), metrics.Value(float64(max(0, lag))))
 		}
 	}
 	ev.Msg("wire_published")

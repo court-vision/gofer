@@ -5,28 +5,31 @@ import (
 	"time"
 
 	"gofer/internal/ingress"
-	"gofer/internal/reporter"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/court-vision/typestry/go/dataplatform"
 	"github.com/rs/zerolog"
 )
 
+var beats = metrics.New(metrics.Spec{
+	Name: "clock.beat", About: "A beat of the clock for an outside source. Its value is how long Restate took to take it",
+	Subject: "source", Unit: "ms",
+	Alerts: []metrics.InARow{{Count: 3, Level: metrics.Critical, Title: "The clock's beats don't get into the flows",
+		Do: "Until they do, nothing reads the injuries or the news. Look at the service restate on Railway, and at the clock's log " +
+			"(tick_failed) for what it answered. If it knows no Source object, restart flows, which registers it."}},
+})
+
 // sourceTick is the clock's beat for an outside source: it tells the source's object
 // in the flows that the time has come, and the object has the source read, reads it
-// again when that wasn't answered, passes on what changed, and reports each read under
-// this job's name.
+// again when that wasn't answered, passes on what changed, and reports each read as a run
+// of this job. The beat is measured by itself (clock.beat).
 //
-// So a beat Restate took is a success that isn't reported here: the read's own report is,
-// from the flows. One it doesn't take is sent
-// again until the job's timeout, further apart each time, since the next beat of the
-// daily and the weekly source is a long way off. One that never got in is reported, as the
-// read that didn't happen.
+// One that Restate doesn't take is sent again until the job's timeout, further apart each
+// time, since the next beat of the daily and the weekly source is a long way off.
 type sourceTick struct {
 	flows  *ingress.Client
 	source string // the object's key (ingress.Sources)
-	name   string
 	log    zerolog.Logger
-	rep    *reporter.Reporter
 	retry  time.Duration // before the second try; it doubles, to a minute (zero: 2 s)
 }
 
@@ -43,7 +46,9 @@ func (t sourceTick) Run(ctx context.Context) error {
 	for tries := 1; ; tries++ {
 		err := t.flows.Send(ctx, beat)
 		if err == nil {
-			t.log.Info().Int("tries", tries).Dur("duration", time.Since(start)).Msg("tick_sent")
+			took := time.Since(start)
+			t.log.Info().Int("tries", tries).Dur("duration", took).Msg("tick_sent")
+			beats.OK(metrics.On(t.source), metrics.At(start), metrics.Took(took))
 			return nil
 		}
 		t.log.Warn().Err(err).Int("tries", tries).Msg("tick_not_taken")
@@ -53,9 +58,10 @@ func (t sourceTick) Run(ctx context.Context) error {
 			continue
 		case <-ctx.Done():
 		}
-		took, said := time.Since(start), err.Error()
+		took := time.Since(start)
 		t.log.Error().Err(err).Int("tries", tries).Dur("duration", took).Msg("tick_failed")
-		t.rep.Report(t.name, start, start.Add(took), took.Milliseconds(), "failure", nil, tries, &said, "", true)
+		beats.Failed("Restate didn't take it", metrics.On(t.source), metrics.At(start), metrics.Took(took),
+			metrics.Detail(map[string]int{"tries": tries}))
 		return err
 	}
 }

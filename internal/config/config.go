@@ -13,8 +13,8 @@ import (
 // Job-specific settings (endpoints, schedules, timeouts) are hardcoded in
 // internal/jobs/registry.go — only global service settings live here.
 type Config struct {
-	// The data platform: live stats and the plays are asked of it, and every run
-	// is reported to it. (Named BACKEND_URL until 2026-12.)
+	// The data platform: live stats and the plays are asked of it. (Named BACKEND_URL
+	// until 2026-12.)
 	DataPlatformURL string
 	PipelineAuth    string
 
@@ -24,6 +24,11 @@ type Config struct {
 	// go nowhere (the plays are still read, and kept).
 	LiveWireURL   string
 	LiveWireToken string
+
+	// The metrics proxy (the repo moxie), which hears how every run and every beat went.
+	// Optional: without both, nobody does, which is for a local run.
+	MetricsURL   string
+	MetricsToken string
 
 	// RestateIngressURL is Restate's ingress, through which the clock reaches the
 	// durable flows (internal/flows): it tells the night's object where the night
@@ -59,6 +64,8 @@ func Load() (*Config, error) {
 		PipelineAuth:      os.Getenv("PIPELINE_API_TOKEN"),
 		LiveWireURL:       os.Getenv("LIVE_WIRE_URL"),
 		LiveWireToken:     os.Getenv("LIVE_WIRE_TOKEN"),
+		MetricsURL:        os.Getenv("METRICS_URL"),
+		MetricsToken:      os.Getenv("METRICS_TOKEN"),
 		RestateIngressURL: os.Getenv("RESTATE_INGRESS_URL"),
 		MaxRetries:        getEnvIntOrDefault("MAX_RETRIES", 3),
 		InitialBackoff:    getEnvDurationOrDefault("INITIAL_BACKOFF", 2*time.Second),

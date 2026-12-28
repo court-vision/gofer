@@ -15,18 +15,18 @@ import (
 
 // TriggerTask posts to an endpoint once and returns.
 // Retries are handled by the pipeline client.
-// If Reporter is set, an execution report is pushed to the data-platform after each run.
+// If Reporter is set, it hears of each run, and logs the ones that failed.
 //
 // Every run gets a fresh correlation id. It travels to the data-platform as
 // X-Correlation-ID (echoed on its http_request log line) and is logged here on
-// trigger_succeeded / trigger_failed, so one id joins a run to the
+// trigger_succeeded / run_failed, so one id joins a run to the
 // request it produced downstream.
 type TriggerTask struct {
 	Client   *pipeline.Client
 	Endpoint string // path, plus optional query string, appended to the client's base URL
-	JobName  string // the job_name sent in run reports
+	JobName  string // what the run is reported as
 	Log      zerolog.Logger
-	Reporter *reporter.Reporter // optional; nil = no push reporting
+	Reporter *reporter.Reporter // optional; nil = its runs aren't measured
 	// CheckStatus also fails a 2xx answer whose body says status "error" (a
 	// pipeline endpoint that ran its pipeline and reports how it went).
 	CheckStatus bool
@@ -61,9 +61,6 @@ func (t *TriggerTask) Resting(now time.Time) bool {
 
 func (t *TriggerTask) Name() string { return "trigger:" + t.Endpoint }
 
-// ReportName is the job_name sent to the data-platform's /v1/internal/cron/job-runs.
-func (t *TriggerTask) ReportName() string { return t.JobName }
-
 func (t *TriggerTask) Run(ctx context.Context) error { return t.RunWith(ctx, nil) }
 
 // RunWith is Run with a request body of the caller's: a call that says what it
@@ -79,8 +76,7 @@ func (t *TriggerTask) RunWith(ctx context.Context, body []byte) error {
 			result.Success, result.Error = false, err
 		}
 	}
-	completedAt := time.Now()
-	durationMs := completedAt.Sub(triggeredAt).Milliseconds()
+	took := time.Since(triggeredAt)
 	if t.Quiet != nil {
 		if result.Success && t.Quiet(result.ResponseBody) {
 			t.quietAt.Store(triggeredAt.UnixNano())
@@ -90,41 +86,11 @@ func (t *TriggerTask) RunWith(ctx context.Context, body []byte) error {
 	}
 
 	if t.Reporter != nil {
-		var httpStatus *int
-		if result.StatusCode != 0 {
-			s := result.StatusCode
-			httpStatus = &s
-		}
-		var errMsg *string
-		if result.Error != nil {
-			s := result.Error.Error()
-			errMsg = &s
-		}
-		res := "success"
-		if !result.Success {
-			res = "failure"
-		}
-		t.Reporter.Report(
-			t.ReportName(),
-			triggeredAt,
-			completedAt,
-			durationMs,
-			res,
-			httpStatus,
-			result.Attempts,
-			errMsg,
-			result.ResponseBody,
-			true, // every run here is a clock's
-		)
+		t.Reporter.Report(reporter.Run{Job: t.JobName, At: triggeredAt, Took: took, Tries: result.Attempts, Request: cid,
+			Status: result.StatusCode, Answer: result.ResponseBody, Err: result.Error, FromClock: true}) // every run here is a clock's
 	}
 
 	if !result.Success {
-		log.Error().
-			Err(result.Error).
-			Int("attempts", result.Attempts).
-			Int("status_code", result.StatusCode).
-			Dur("duration", result.Duration).
-			Msg("trigger_failed")
 		return fmt.Errorf("trigger failed after %d attempts: %w", result.Attempts, result.Error)
 	}
 	log.Info().

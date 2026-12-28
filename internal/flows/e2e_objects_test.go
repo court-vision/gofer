@@ -15,6 +15,7 @@ import (
 
 	"gofer/internal/ingress"
 
+	measure "github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/rs/zerolog"
 )
@@ -163,7 +164,9 @@ func askEndToEnd(t *testing.T, fake *fakeBackend) {
 	waitUntil(t, "the asks left timed", func() bool { return state()["timer"] != "" })
 }
 
-func checkinEndToEnd(t *testing.T, fake, platform *fakeBackend) {
+func checkinEndToEnd(t *testing.T, fake *fakeBackend) {
+	points, stop := measure.Recording() // the other objects' runs too, which go on beside it
+	defer stop()
 	key, _ := teamID()
 	path := backend.RunCheckinPath(key)
 	budget := backend.SpendID(9)
@@ -204,18 +207,18 @@ func checkinEndToEnd(t *testing.T, fake, platform *fakeBackend) {
 		t.Fatalf("a refusal = %d after %d calls", status, n)
 	}
 
-	// Only the refused one is a run that failed: the other was run to its end
-	failures := func(path string) (n int) {
-		for _, body := range platform.askedOf(jobRuns) {
-			if strings.Contains(body, `"dime-checkins"`) && strings.Contains(body, `"failure"`) && strings.Contains(body, path+":") {
+	// Only the refused one is a run that failed: the other was run to its end, and no flow but its own is answered 404
+	failed := func(why string) (n int) {
+		for _, p := range points() {
+			if *p.Subject == "dime-checkins" && p.Why != nil && *p.Why == why {
 				n++
 			}
 		}
 		return n
 	}
-	waitUntil(t, "the refusal reported", func() bool { return failures(backend.RunCheckinPath(refused)) == 1 })
-	if n := failures(path); n != 0 {
-		t.Fatalf("%d failed runs reported of a check-in that was run to its end", n)
+	waitUntil(t, "the refusal measured", func() bool { return failed("answered 422") == 1 })
+	if n := failed("answered 404"); n != 0 {
+		t.Fatalf("%d failed runs measured of a check-in that was run to its end", n)
 	}
 }
 
