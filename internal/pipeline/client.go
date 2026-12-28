@@ -13,6 +13,7 @@ import (
 	"gofer/internal/retry"
 
 	"github.com/court-vision/typestry/go/dataplatform"
+	"github.com/court-vision/typestry/go/features"
 	"github.com/rs/zerolog"
 )
 
@@ -49,20 +50,12 @@ func Quiet(body string) bool {
 	return json.Unmarshal([]byte(body), &answer) == nil && answer.Data.Quiet
 }
 
-// NewPrices reads a rerun's answer from the pricing engine ({"refreshed":
-// {"outcome": ...}}): whether it published a new state, on a newly stored
-// morning or on something it read having moved. The other outcomes (nothing
-// moved, nothing to build on) and any other body are not new prices.
+// NewPrices reads a rerun's answer from the pricing engine: whether it published
+// a new state. When nothing had moved, when there was nothing to build on, and in
+// any body that isn't that answer, there are no new prices.
 func NewPrices(body string) bool {
-	var env struct {
-		Refreshed struct {
-			Outcome string `json:"outcome"`
-		} `json:"refreshed"`
-	}
-	if json.Unmarshal([]byte(body), &env) != nil {
-		return false
-	}
-	return env.Refreshed.Outcome == "morning" || env.Refreshed.Outcome == "rerun"
+	var answer features.RerunAnswer
+	return json.Unmarshal([]byte(body), &answer) == nil && answer.NewPrices
 }
 
 // ReportedError reads a 2xx response body in the data-platform's envelope
@@ -71,10 +64,10 @@ func NewPrices(body string) bool {
 // isn't that JSON, is nil.
 func ReportedError(body string) error {
 	var env struct {
-		Status  string `json:"status"`
-		Message string `json:"message"`
+		Status  dataplatform.APIStatus `json:"status"`
+		Message string                 `json:"message"`
 	}
-	if json.Unmarshal([]byte(body), &env) != nil || env.Status != "error" {
+	if json.Unmarshal([]byte(body), &env) != nil || env.Status != dataplatform.APIStatusError {
 		return nil
 	}
 	if env.Message == "" {

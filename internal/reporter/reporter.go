@@ -43,7 +43,7 @@ type Run struct {
 	At      time.Time // when it started
 	Took    time.Duration
 	Tries   int
-	Request string // the X-Correlation-ID it was sent with, which the other side logs
+	Request string // the X-Correlation-ID it was sent with, which the other side logs ("": of several calls, none was answered)
 	Status  int    // of the last answer (0: there was none)
 	Answer  string
 	Err     error // nil: it went well
@@ -77,11 +77,17 @@ func (r *Reporter) LastDone() time.Time {
 // Report notes a run, and returns at once. What an answer or an error said goes to the
 // log, under the request's id, and never into the metric.
 func (r *Reporter) Report(run Run) {
-	about := map[string]any{"request": run.Request}
+	more := []metrics.More{metrics.On(run.Job), metrics.At(run.At), metrics.Took(run.Took)}
+	about := map[string]any{}
+	if run.Request != "" {
+		about["request"] = run.Request
+	}
 	if run.Tries > 1 {
 		about["tries"] = run.Tries
 	}
-	more := []metrics.More{metrics.On(run.Job), metrics.At(run.At), metrics.Took(run.Took), metrics.Detail(about)}
+	if len(about) > 0 {
+		more = append(more, metrics.Detail(about))
+	}
 	if run.Status != 0 {
 		more = append(more, metrics.Label("status", run.Status))
 	}

@@ -54,7 +54,7 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 // Each object serves every command our services send it, and what the flows send
 // each other: no more and no fewer, since registration waits for exactly these.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
-	for leagues, count := range map[bool]int{false: 13, true: 14} {
+	for leagues, count := range map[bool]int{false: 14, true: 15} {
 		services := Connect(Config{Leagues: leagues}, zerolog.Nop())
 		served := map[string][]string{}
 		for _, def := range services.Objects() {
@@ -120,8 +120,9 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	others.answers(backend.AnswerLateScratchPath(), backend.ScratchAnswer{Outcome: backend.ScratchOutcomeAnswered})
 	others.answers(backend.LookAtTeamPath("7"), backend.TeamAnswer{Did: "nothing due"})
 	others.answers(backend.SaveSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
-	others.answers("/v1/rerun", bare(`{"refreshed":{"outcome":"rerun","players":3}}`))
+	others.answers("/v1/rerun", bare(`{"new_prices":true}`))
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
+	others.answers(backend.RunCheckinPath("31"), backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone})
 	others.answers(backend.RunAsksPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeLooked})
 	others.answers(backend.RedactOldQuestionsPath(), backend.RetentionAnswer{Redacted: 1, DueAt: time.Now()})
 	others.answers(metrics.RunJobPath(cleanUpJob), bare(`{"did":"2 days gone","due_at":"2026-12-28T10:00:00Z"}`))
@@ -160,11 +161,15 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	}
 	_, _ = services.Backend.AnswerLateScratch(ctx, backend.ScratchedPlayer{})
 	_, _ = services.Backend.LookAtTeam(ctx, "7", backend.LookAtTeam{})
+	if ran, err := services.Backend.RunCheckin(ctx, "31", backend.RunCheckin{}); err != nil || ran.Outcome != backend.CheckinOutcomeDone {
+		t.Fatalf("the check-in = %+v, %v", ran, err)
+	}
 	if _, err := services.Backend.SaveSettings(ctx, "11", backend.SaveSettings{GoodUntil: time.Now().Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 
-	want := []string{"availability ok", "daily-rankings failed: answered 502", "dime-asks ok", "dime-checkins ok", "engine-rerun ok",
+	// A check-in's own run stands under the same name as the look that starts one
+	want := []string{"availability ok", "daily-rankings failed: answered 502", "dime-asks ok", "dime-checkins ok", "dime-checkins ok", "engine-rerun ok",
 		"late-scratch ok", "metrics-clean-up ok", "metrics-morning failed: unreadable answer", "news ok", "news-claims failed: answered 503",
 		"night-prices ok", "player-profiles ok", "playoffs ok", "post-game ok", "question-retention ok", "schedule-sync ok",
 		"scheduled-pickups ok", "stream-lanes ok"}
@@ -186,6 +191,44 @@ func TestARunIsKnownByItsRequest(t *testing.T) {
 	}
 }
 
+// A check-in is one run however often the backend is asked: three calls in a row that fail are
+// an alert, and a backend that takes some seconds to come back fails more than that.
+func TestACheckinIsMeasuredOnceWithHowItEnded(t *testing.T) {
+	platform := newFakeBackend("tok")
+	srv := httptest.NewServer(platform)
+	defer srv.Close()
+	services := Connect(Config{BackendURL: srv.URL, Token: "tok", DataPlatformURL: srv.URL, FeaturesURL: srv.URL, FeaturesToken: "tok"}, zerolog.Nop())
+	runs := measuredRuns(t)
+	path := backend.RunCheckinPath("31")
+	platform.answers(path, http.StatusBadGateway, http.StatusNotFound, cutOff(`{"data":`), backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone},
+		http.StatusUnprocessableEntity)
+	run := func() error {
+		_, err := services.Backend.RunCheckin(t.Context(), "31", backend.RunCheckin{})
+		return err
+	}
+	for _, missed := range []string{"down", "a build from before the route", "cut off"} {
+		if err := run(); err == nil || restate.IsTerminalError(err) {
+			t.Fatalf("%s = %v, want an error that is tried again", missed, err)
+		}
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := runs(), []string{"dime-checkins ok"}; !slices.Equal(got, want) {
+		t.Fatalf("measured %q, want %q", got, want)
+	}
+
+	refused := run()
+	if !restate.IsTerminalError(refused) {
+		t.Fatalf("a refusal = %v", refused)
+	}
+	services.Backend.CheckinGivenUp(time.Now(), refused)
+	services.Backend.CheckinGivenUp(time.Now(), restate.TerminalErrorf("asked for 20 minutes: 502"))
+	if got, want := runs(), []string{"dime-checkins failed: answered 422", "dime-checkins failed: no answer", "dime-checkins ok"}; !slices.Equal(got, want) {
+		t.Fatalf("measured %q, want %q", got, want)
+	}
+}
+
 // An answer that can't be read is a run that failed: tried again by the flow, and
 // measured as one, or a job that never gets an answer would look well.
 func TestAnAnswerThatCantBeReadIsAFailedRun(t *testing.T) {
@@ -196,7 +239,7 @@ func TestAnAnswerThatCantBeReadIsAFailedRun(t *testing.T) {
 	runs := measuredRuns(t)
 	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), nil) // {"data": null}
 	platform.answers(dataplatform.LookAtMorningPath("2026-12-23"), bare("<html>"))
-	platform.answers("/v1/rerun", cutOff(`{"refreshed":`))
+	platform.answers("/v1/rerun", cutOff(`{"new_prices":`))
 
 	if _, err := services.DataPlatform.LookAtNight(t.Context(), "2026-12-22", dataplatform.Look{}); err == nil || restate.IsTerminalError(err) {
 		t.Fatalf("no data = %v", err)
@@ -260,8 +303,8 @@ func TestARerunsAnswer(t *testing.T) {
 	srv := httptest.NewServer(engine)
 	defer srv.Close()
 	f := NewFeatures(srv.URL, "features", nil)
-	for said, prices := range map[string]bool{`{"refreshed":{"outcome":"morning"}}`: true, `{"refreshed":{"outcome":"unchanged"}}`: false,
-		`{"skipped":"engine off","events":0}`: false} {
+	for said, prices := range map[string]bool{`{"new_prices":true,"refreshed":{"outcome":"morning"}}`: true,
+		`{"new_prices":false,"refreshed":{"outcome":"unchanged"}}`: false, `{"new_prices":false,"skipped":"engine off","events":0}`: false} {
 		engine.answers("/v1/rerun", bare(said))
 		if ran, err := f.Rerun(context.Background()); err != nil || ran.NewPrices != prices || ran.Said != said {
 			t.Fatalf("%s = %+v, %v", said, ran, err)

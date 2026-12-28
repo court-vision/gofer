@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,6 +36,8 @@ const (
 	newsTimeout     = 4 * time.Minute  // a read of the feeds; the news reader's run, a few requests to an outside model
 	scratchTimeout  = 9 * time.Minute  // a late scratch reads, and may write, the board of every team that wants it
 	teamTimeout     = 2 * time.Minute  // a look at a team Dime runs: a check-in is begun, not waited for
+	checkinTimeout  = 8 * time.Minute  // a check-in: the backend's own limit is 6 minutes, and a second call waits for the first
+	checkinPatience = 20 * time.Minute // how long a check-in is asked again: a little past when the backend counts it as dead
 	leagueTimeout   = 2 * time.Minute  // a look at a league: half a second as a rule, unless ESPN keeps us waiting
 )
 
@@ -50,6 +53,7 @@ type client struct {
 	reports *reporter.Reporter // nil: its calls aren't measured
 	job     string             // the job a call is reported as ("": it isn't)
 	clocks  bool               // the call is what a clock's beat asked for, so its success is the flows' working (Services.LastRead)
+	again   bool               // a call that fails is asked again, and isn't a run of the job: how the step ended is (toItsEnd)
 }
 
 func newClient(baseURL, token string, reports *reporter.Reporter) client {
@@ -69,6 +73,16 @@ func (c client) as(job string) client {
 func (c client) onTheClock(job string) client {
 	c = c.as(job)
 	c.clocks = true
+	return c
+}
+
+// toItsEnd is as for a job whose run is the whole step, however often it is asked. Calls a
+// second apart would each count as a run that failed, so that a backend that takes ten
+// seconds to come back would alert about what heals by itself. Only the call that is
+// answered is reported here, and gaveUp tells of a step that ended without one.
+func (c client) toItsEnd(job string) client {
+	c = c.as(job)
+	c.again = true
 	return c
 }
 
@@ -121,9 +135,8 @@ func (c client) send(ctx context.Context, limit time.Duration, route string, bod
 			err = fmt.Errorf("%s: %w", route, err)
 		}
 	}
-	if c.reports != nil && c.job != "" {
-		c.reports.Report(reporter.Run{Job: c.job, At: start, Took: time.Since(start), Tries: 1, Request: request,
-			Status: status, Answer: string(raw), Err: err, FromClock: c.clocks})
+	if err == nil || !c.again {
+		c.report(reporter.Run{At: start, Request: request, Status: status, Answer: string(raw), Err: err})
 	}
 	if err != nil {
 		if status >= 400 && status < 500 && status != http.StatusRequestTimeout && status != http.StatusTooManyRequests {
@@ -145,6 +158,23 @@ func (c client) do(req *http.Request) (int, []byte, error) {
 		return 0, nil, fmt.Errorf("the answer (%d) broke off: %w", resp.StatusCode, err)
 	}
 	return resp.StatusCode, raw, nil
+}
+
+// gaveUp reports a step that ended without an answer: refused, or asked for as long as it may be.
+func (c client) gaveUp(start time.Time, err error) {
+	status := 0
+	if refused := restate.AsTerminalError(err); refused != nil && refused.Code() >= 400 && refused.Code() < 500 {
+		status = int(refused.Code())
+	}
+	c.report(reporter.Run{At: start, Status: status, Err: err})
+}
+
+func (c client) report(run reporter.Run) {
+	if c.reports == nil || c.job == "" {
+		return
+	}
+	run.Job, run.Took, run.Tries, run.FromClock = c.job, time.Since(run.At), 1, c.clocks
+	c.reports.Report(run)
 }
 
 // Backend is the backend's step routes, with the pipeline token.
@@ -214,6 +244,23 @@ func (b *Backend) AnswerLateScratch(ctx context.Context, change backend.Scratche
 // LookAtTeam records what a team heard and starts its check-in, if one is due.
 func (b *Backend) LookAtTeam(ctx context.Context, teamID string, heard backend.LookAtTeam) (backend.TeamAnswer, error) {
 	return post[backend.TeamAnswer](ctx, b.as("dime-checkins"), teamTimeout, backend.LookAtTeamPath(teamID), heard)
+}
+
+// RunCheckin runs a check-in the backend has claimed, to its end. Its run stands under the
+// same name as the looks that start one, once, however often it is asked. The backend knows
+// every check-in it is asked for, so a 404 is a build from before this route, still
+// answering while a deploy hands over: asked again, like one that doesn't answer.
+func (b *Backend) RunCheckin(ctx context.Context, checkinID string, cmd backend.RunCheckin) (backend.CheckinAnswer, error) {
+	answer, err := post[backend.CheckinAnswer](ctx, b.toItsEnd("dime-checkins"), checkinTimeout, backend.RunCheckinPath(checkinID), cmd)
+	if refused := restate.AsTerminalError(err); refused != nil && refused.Code() == http.StatusNotFound {
+		err = errors.New(refused.Error())
+	}
+	return answer, err
+}
+
+// CheckinGivenUp reports a check-in whose last call began at start and that no call ran to its end.
+func (b *Backend) CheckinGivenUp(start time.Time, err error) {
+	b.toItsEnd("dime-checkins").gaveUp(start, err)
 }
 
 // SaveSettings stores what a user saved. Its caller waits a little past the time the

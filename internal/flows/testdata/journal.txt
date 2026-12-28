@@ -1,0 +1,417 @@
+Account.Save
+  checkCommand(a.Backend.Token, backend.AccountObject, backend.AccountSaveCommand)
+  restate.Run(restate.WithName("save"))
+  for
+    giveTime(string(due.Object), due.Key, due.DueAt)
+
+Ask.Cancel
+  checkCommand(a.Backend.Token, backend.AskObject, backend.AskCancelCommand)
+  command(a.timer(), "cancel", askDue)
+
+Ask.Fire
+  timer.took()
+  Ask.run()
+  timer.next(answer.DueAt, err)
+
+Ask.Look
+  checkCommand(a.Backend.Token, backend.AskObject, backend.AskLookCommand)
+  Ask.run()
+  timer.next(answer.DueAt, err)
+
+Ask.Schedule
+  checkCommand(a.Backend.Token, backend.AskObject, backend.AskScheduleCommand)
+  command(a.timer(), "store", askDue)
+
+Ask.run
+  once("run")
+
+Calendar.Fire
+  case
+    restate.Run(restate.WithName("served"))
+  looker.run()
+  for
+    restate.ObjectSend(TimersObject, list, restoreHandler).Send(restate.Void{})
+
+Calendar.Look
+  checkCommand(c.Backend.Token, backend.CalendarObject, backend.CalendarLookCommand)
+  timer.told(why)
+
+Checkin.Run
+  checkCommand(c.Backend.Token, backend.CheckinObject, backend.CheckinRunCommand)
+  restate.Run(restate.WithName("run"))
+
+Engine.Fire
+  timer.took()
+  restate.Get(restKey)
+  once("rerun", e.Features.Rerun)
+  if
+    Engine.keepPrices(rest)
+  timer.next(nil, unanswered)
+  if
+    restate.Set(restKey, *rest)
+
+Engine.Poke
+  restate.Run(restate.WithName("at"))
+  timer.hold(at)
+
+Engine.keepPrices
+  if
+    restate.Run(restate.WithName("now"))
+  restate.Run(restate.WithName("night_prices"))
+
+Lane.Change
+  checkCommand(l.Backend.Token, backend.LaneObject, backend.LaneChangeCommand)
+  Lane.done()
+  command(l.timer(), "change", laneDue)
+
+Lane.Fire
+  timer.took()
+  once("decide")
+  timePickups(answer)
+  timer.next(answer.DueAt, err)
+
+Lane.Start
+  checkCommand(l.Backend.Token, backend.LaneObject, backend.LaneStartCommand)
+  Lane.done()
+  command(l.timer(), "start", laneDue)
+
+Lane.done
+  timePickups(answer)
+
+LateScratch.Changed
+  restate.Get(changeKey)
+  restate.Set(changeKey, change)
+  timer.now()
+
+LateScratch.Fire
+  timer.took()
+  restate.Get(changeKey)
+  if
+    timer.arm(nil)
+  once("answer")
+  timer.next(answer.DueAt, unanswered)
+
+League.Open
+  checkCommand(l.DataPlatform.Token, backend.LeagueObject, backend.LeagueOpenCommand)
+  restate.Get(openKey)
+  restate.Get(stoppedKey)
+  restate.Run(restate.WithName("at"))
+  if
+    restate.Set(openKey, said.Until)
+  if
+    timer.hold(now)
+
+Night.Fire
+  timer.took()
+  restate.Get(memoryKey)
+  restate.Get(linesKey)
+  looker.look(dataplatform.Look{Night: memory})
+  timer.next(answer.DueAt, unanswered)
+  if
+    restate.Set(memoryKey, *memory)
+  if
+    restate.Clear(closedKey)
+  if
+    restate.Set(linesKey, *lines)
+  restate.Set(closedKey, true)
+
+Night.State
+  checkCommand(n.DataPlatform.Token, dataplatform.NightObject, dataplatform.NightStateCommand)
+  restate.Get(memoryKey)
+  restate.Get(linesKey)
+  restate.Run(restate.WithName("now"))
+  if
+    restate.Set(linesKey, *said.LinesAt)
+    poke("a final box score of " + restate.Key(ctx))
+  if
+    restate.Set(memoryKey, memory)
+    restate.Clear(stoppedKey)
+    timer.arm(&now)
+
+Pickup.Cancel
+  checkCommand(p.Backend.Token, backend.PickupObject, backend.PickupCancelCommand)
+  restate.Run(append(commandRetry(), restate.WithName("cancel")))
+  if
+    timer.arm(nil)
+
+Pickup.Fire
+  timer.took()
+  once("attempt")
+  timer.next(answer.DueAt, err)
+
+Pickup.Schedule
+  checkCommand(p.Backend.Token, backend.PickupObject, backend.PickupScheduleCommand)
+  restate.Run(append(writeRetry(), restate.WithName("write")))
+  if
+    timer.arm(answer.DueAt)
+
+Source.Tick
+  checkCommand(s.DataPlatform.Token, dataplatform.SourceObject, dataplatform.SourceTickCommand)
+  timer.hold(beat.At)
+
+Team.Fire
+  timer.took()
+  Team.heard()
+  once("look")
+  if
+    restate.Clear(heardKey)
+  timer.next(answer.DueAt, unanswered)
+
+Team.Hear
+  Team.heard()
+  restate.Set(heardKey, backend.LookAtTeam{Verdicts: union(heard.Verdicts, said.Verdicts), News: union(heard.News, said.News)})
+  timer.now()
+
+Team.Look
+  checkCommand(t.Backend.Token, backend.TeamObject, backend.TeamLookCommand)
+  timer.told(why)
+
+Team.heard
+  restate.Get(heardKey)
+
+Timers.Fire
+  timer.took()
+  restate.Get(passesKey)
+  Timers.rows, for a call below
+  case
+    Timers.gameNights, for a call below
+  case
+    Timers.metricsJobs, for a call below
+  restore()
+  if
+    timer.next(nil, unread)
+  if
+    timer.arm(nil)
+  restate.Clear(missedKey)
+  restate.Set(passesKey, left - 1)
+  Timers.in(cmp.Or(t.Again, 5*time.Minute))
+
+Timers.Restore
+  restate.Clear(missedKey)
+  restate.Set(passesKey, 2)
+  Timers.in(0)
+
+Timers.gameNights
+  once("timers", t.DataPlatform.ReadTimers)
+  for
+    giveTime(string(due.Object), due.Key, due.DueAt)
+
+Timers.in
+  restate.Run(restate.WithName("at"))
+  timer.arm(&at)
+
+Timers.metricsJobs
+  once("timers", t.Metrics.ReadTimers)
+  for
+    case
+      giveTime(backend.CalendarObject, job, due.DueAt)
+
+Timers.rows
+  once("timers", t.Backend.ReadTimers)
+  for
+    giveTime(string(due.Object), due.Key, due.DueAt)
+
+command
+  restate.Run(restate.WithName(step))
+  if
+    if
+      timer.missed(err)
+  restate.Clear(missedKey)
+  restate.Clear(stoppedKey)
+  timer.arm(next(answer))
+
+follow
+  if
+    poke(object + " " + restate.Key(ctx) + ": " + answer.Did)
+  for
+    giveTime(string(due.Object), due.Key, due.DueAt)
+  for
+    restate.ObjectSend(LateScratchObject, key, changedHandler).Send(scratched(change))
+  for
+    restate.ObjectSend(backend.TeamObject, strconv.Itoa(int(heard.TeamID)), hearHandler).Send(heardOf(heard))
+
+giveTime
+  sendTime(object, key, at)
+
+looker.fire
+  looker.run()
+
+looker.look
+  restate.Get(dueKey)
+  once("look")
+  follow(l.timer.object, answer)
+
+looker.run
+  timer.took()
+  if
+    restate.Get(markKey)
+  if
+    restate.Get(openKey)
+  looker.look(ask)
+  timer.next(answer.DueAt, unanswered)
+  if
+    restate.Set(markKey, *mark)
+
+once
+  restate.Run(restate.WithName(step))
+
+poke
+  restate.ObjectSend(dataplatform.EngineObject, ingress.EngineKey, dataplatform.EnginePokeCommand).Send(dataplatform.Poke{Why: why})
+
+sendTime
+  restate.ObjectSend(object, key, timeHandler).Send(Due{DueAt: at})
+
+timePickups
+  for
+    sendTime(backend.PickupObject, strconv.Itoa(int(p.PickupID)), p.DueAt)
+  for
+    restate.ObjectSend(backend.PickupObject, strconv.Itoa(int(id)), dropHandler).Send(restate.Void{})
+
+timer.Drop
+  timer.arm(nil)
+
+timer.Time
+  timer.hold(due.DueAt)
+
+timer.arm
+  restate.Get(timerKey)
+  if
+    restate.CancelInvocation(old)
+  if
+    restate.ClearAll()
+  restate.ObjectSend(t.object, restate.Key(ctx), fireHandler).Send(restate.Void{})
+  fire.GetInvocationId()
+  restate.Set(timerKey, fire.GetInvocationId())
+  restate.Set(dueKey, dueAt.UTC().Format(time.RFC3339))
+
+timer.hold
+  restate.Get(timerKey)
+  restate.Get(dueKey)
+  restate.Run(restate.WithName("now"))
+  restate.Clear(stoppedKey)
+  timer.arm(&dueAt)
+
+timer.missed
+  restate.Get(missedKey)
+  restate.Run(restate.WithName("retry_at"))
+  restate.Set(missedKey, n + 1)
+  timer.arm(&at)
+
+timer.next
+  if
+    restate.Clear(missedKey)
+    timer.arm(dueAt)
+  if
+    restate.Clear(dueKey)
+    restate.Clear(missedKey)
+    restate.Set(stoppedKey, true)
+  timer.missed(err)
+
+timer.now
+  restate.Run(restate.WithName("at"))
+  timer.hold(at)
+
+timer.told
+  timer.now()
+
+timer.took
+  restate.Get(timerKey)
+  restate.Clear(timerKey)
+
+(the function that serves each handler)
+  LateScratchObject, changedHandler: LateScratch.Changed
+  LateScratchObject, fireHandler: LateScratch.Fire
+  MorningObject, fireHandler: looker.fire
+  MorningObject, timeHandler: timer.Time
+  NewsReaderObject, fireHandler: looker.fire
+  NewsReaderObject, timeHandler: timer.Time
+  TimersObject, fireHandler: Timers.Fire
+  TimersObject, restoreHandler: Timers.Restore
+  backend.AccountObject, backend.AccountSaveCommand: Account.Save
+  backend.AskObject, backend.AskCancelCommand: Ask.Cancel
+  backend.AskObject, backend.AskLookCommand: Ask.Look
+  backend.AskObject, backend.AskScheduleCommand: Ask.Schedule
+  backend.AskObject, fireHandler: Ask.Fire
+  backend.AskObject, timeHandler: timer.Time
+  backend.CalendarObject, backend.CalendarLookCommand: Calendar.Look
+  backend.CalendarObject, fireHandler: Calendar.Fire
+  backend.CalendarObject, timeHandler: timer.Time
+  backend.CheckinObject, backend.CheckinRunCommand: Checkin.Run
+  backend.LaneObject, backend.LaneChangeCommand: Lane.Change
+  backend.LaneObject, backend.LaneStartCommand: Lane.Start
+  backend.LaneObject, fireHandler: Lane.Fire
+  backend.LaneObject, timeHandler: timer.Time
+  backend.LeagueObject, backend.LeagueOpenCommand: League.Open
+  backend.LeagueObject, fireHandler: looker.fire
+  backend.LeagueObject, timeHandler: timer.Time
+  backend.PickupObject, backend.PickupCancelCommand: Pickup.Cancel
+  backend.PickupObject, backend.PickupScheduleCommand: Pickup.Schedule
+  backend.PickupObject, dropHandler: timer.Drop
+  backend.PickupObject, fireHandler: Pickup.Fire
+  backend.PickupObject, timeHandler: timer.Time
+  backend.TeamObject, backend.TeamLookCommand: Team.Look
+  backend.TeamObject, fireHandler: Team.Fire
+  backend.TeamObject, hearHandler: Team.Hear
+  backend.TeamObject, timeHandler: timer.Time
+  dataplatform.EngineObject, dataplatform.EnginePokeCommand: Engine.Poke
+  dataplatform.EngineObject, fireHandler: Engine.Fire
+  dataplatform.NightObject, dataplatform.NightStateCommand: Night.State
+  dataplatform.NightObject, fireHandler: Night.Fire
+  dataplatform.NightObject, timeHandler: timer.Time
+  dataplatform.SourceObject, dataplatform.SourceTickCommand: Source.Tick
+  dataplatform.SourceObject, fireHandler: looker.fire
+  dataplatform.SourceObject, timeHandler: timer.Time
+
+(the constants named above)
+  LateScratchObject = "LateScratch"
+  MorningObject = "Morning"
+  NewsReaderObject = "NewsReader"
+  TimersObject = "Timers"
+  backend.AccountObject = "Account"
+  backend.AccountSaveCommand = "save"
+  backend.AskCancelCommand = "cancel"
+  backend.AskLookCommand = "look"
+  backend.AskObject = "Ask"
+  backend.AskScheduleCommand = "schedule"
+  backend.CalendarLookCommand = "look"
+  backend.CalendarObject = "Calendar"
+  backend.CheckinObject = "Checkin"
+  backend.CheckinRunCommand = "run"
+  backend.LaneChangeCommand = "change"
+  backend.LaneObject = "Lane"
+  backend.LaneStartCommand = "start"
+  backend.LeagueObject = "League"
+  backend.LeagueOpenCommand = "open"
+  backend.PickupCancelCommand = "cancel"
+  backend.PickupObject = "Pickup"
+  backend.PickupScheduleCommand = "schedule"
+  backend.TeamLookCommand = "look"
+  backend.TeamObject = "Team"
+  changeKey = "change"
+  changedHandler = "changed"
+  closedKey = "closed"
+  dataplatform.EngineObject = "Engine"
+  dataplatform.EnginePokeCommand = "poke"
+  dataplatform.NightObject = "Night"
+  dataplatform.NightStateCommand = "state"
+  dataplatform.SourceObject = "Source"
+  dataplatform.SourceTickCommand = "tick"
+  dropHandler = "drop"
+  dueKey = "due_at"
+  fireHandler = "fire"
+  hearHandler = "hear"
+  heardKey = "heard"
+  ingress.EngineKey = "nba"
+  linesKey = "lines_at"
+  markKey = "mark"
+  memoryKey = "memory"
+  missedKey = "missed"
+  openKey = "open_until"
+  passesKey = "passes"
+  restKey = "rest_until"
+  restoreHandler = "restore"
+  stoppedKey = "stopped"
+  time.Minute = 60000000000
+  time.RFC3339 = "2006-01-02T15:04:05Z07:00"
+  timeHandler = "time"
+  timerKey = "timer"

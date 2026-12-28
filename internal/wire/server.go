@@ -144,6 +144,10 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusTooManyRequests)
 		return
 	case err != nil: // ErrFull, or ErrClosed while the wire shuts down
+		if errors.Is(err, ErrFull) { // a failure that api.request alerts on, and its alert says to look here
+			s.log.Warn().Str("event", "wire_full").Int("streams", s.hub.Status().Streams).
+				Msg("a tab got no stream: raise LIVE_WIRE_MAX_STREAMS, unless one caller holds them")
+		}
 		w.Header().Set("Retry-After", "30")
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		return

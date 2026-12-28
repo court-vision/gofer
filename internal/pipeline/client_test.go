@@ -143,12 +143,12 @@ func TestPostEndpointCorrelationHeader(t *testing.T) {
 
 func TestNewPrices(t *testing.T) {
 	cases := map[string]bool{
-		`{"refreshed":{"outcome":"rerun","players":3,"teams":[],"as_of":"2026-12-22"},"state":{"version":9}}`: true,
-		`{"refreshed":{"outcome":"morning","matched":true}}`:                                                  true,
-		`{"refreshed":{"outcome":"unchanged"}}`:                                                               false,
-		`{"refreshed":{"outcome":"no_snapshot"}}`:                                                             false,
-		`{"skipped":"engine off","events":0}`:                                                                 false,
-		`not json`:                                                                                            false,
+		`{"new_prices":true,"refreshed":{"outcome":"rerun","players":3,"teams":[],"as_of":"2026-12-22"},"state":{"version":9,"as_of":"2026-12-22","built_at":"2026-12-22T19:30:05.123456"},"events":0,"ms":812.4}`: true,
+		`{"new_prices":true,"refreshed":{"outcome":"morning","matched":true},"events":0,"ms":1300.1}`:                                                                                                              true,
+		`{"new_prices":false,"refreshed":{"outcome":"unchanged"},"state":null,"events":2,"ms":640.0}`:                                                                                                              false,
+		`{"new_prices":false,"skipped":"engine off","events":0}`:                                                                                                                                                   false,
+		`{"error":"the engine is off"}`: false,
+		`not json`:                      false,
 	}
 	for body, want := range cases {
 		if got := NewPrices(body); got != want {
