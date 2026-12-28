@@ -468,8 +468,8 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.watch
 Restate runs the work that touches several services as durable flows: each step's result is
 saved before the next line runs, and a flow that has to wait (until a pickup's time, say) holds a
 timer in Restate instead of a row on the event bus. The plan is Backboard row `restate-flows`. So far:
-every scheduled pickup, every stream lane, everything a user asks Dime to do at a time, the settings a user
-saves, the game nights (the post-game work, the morning after it, the jobs that come round by the calendar and
+every scheduled pickup, every stream lane, everything a user asks Dime to do at a time, Dime's check-ins, the
+settings a user saves, the game nights (the post-game work, the morning after it, the jobs that come round by the calendar and
 the pricing engine's reruns), and the outside sources with what follows from them (late scratches, the news
 reader, and the teams Dime runs).
 
@@ -489,6 +489,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Pickup` ([`pickup.go`](internal/flows/pickup.go)) | a pickup's id | `schedule`, `cancel` | one attempt at the pickup |
 | `Lane` ([`lane.go`](internal/flows/lane.go)) | a team's id | `start`, `change` (pause, resume, stop, where its owner hears of it) | the team's due decisions, all together; a switch is a pickup, whose own object is sent its time |
 | `Ask` ([`ask.go`](internal/flows/ask.go)) | a team's id | `schedule`, `cancel`, `look` (a check-in on the team ended: the asks waiting for it can go) | starts the team's asks that are due |
+| `Checkin` ([`checkin.go`](internal/flows/checkin.go)) | one of Dime's check-ins (its id) | `run`: the whole check-in, in one step that is asked again when it breaks off | none |
 | `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
 | `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
 | `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of) and `metrics-clean-up` (old points go) | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
@@ -663,9 +664,15 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
   `rest_until`, which that answer sets and the object keeps.
 - **Every run is reported** to the data platform (`/v1/internal/cron/job-runs`) under the job's name, as the
   clock's are: `post-game` (Night), `daily-rankings` (Morning), a calendar job's own name, `engine-rerun`,
-  `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes` and `dime-asks`. Each call is a run, so one
-  night is several of `post-game`. `success` means that the look was answered; a pipeline that failed inside it
+  `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks` and `dime-checkins` (each check-in's
+  run, and the looks that start them). Each call is a run, so one
+  night is several of `post-game`. A check-in's run is the exception: one run, with how it ended, however often the
+  backend was asked. `success` means that the look was answered; a pipeline that failed inside it
   is the data platform's to alert on.
+- **A check-in** is started by a look at its team (`Team`, `Ask`, or the person), which claims it in the backend and
+  hands it over. The run takes a minute or so, 6 at most. When the backend stops in the middle of it, it is asked again
+  for up to 20 minutes, and the backend runs it a second time, told what the first had done. When this service stops,
+  the backend goes on, and the call that comes again waits for its end.
 - **A look may be long**: 10 minutes for a night or a calendar job, 17 for a morning, whose last step is the
   analyst's run. One cut off by a deploy of this service is asked for again by the new build, and the data
   platform answers that it is running and when to look back.
