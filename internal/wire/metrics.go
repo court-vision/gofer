@@ -57,12 +57,14 @@ func (t Topics) String() string {
 
 // newest keeps when each game's latest play happened, to tell a new play from an
 // old one that the NBA corrected: a correction may come minutes later, and its age
-// says nothing of how fast we are.
+// says nothing of how fast we are. The first change of a game after a start only
+// says where the game is: it may be such a correction.
 type newest map[dataplatform.NBAGameID]time.Time
 
 // played is when the change's latest play happened, if it is a new one.
 func (n newest) played(c dataplatform.PlaysChange) (time.Time, bool) {
-	latest, is := n[c.GameID], false
+	latest, known := n[c.GameID]
+	is := false
 	for _, play := range c.Plays {
 		if play.HappenedAt != nil && play.HappenedAt.After(latest) {
 			latest, is = *play.HappenedAt, true
@@ -74,5 +76,5 @@ func (n newest) played(c dataplatform.PlaysChange) (time.Time, bool) {
 	case is:
 		n[c.GameID] = latest
 	}
-	return latest, is
+	return latest, is && known
 }

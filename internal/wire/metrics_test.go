@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/court-vision/moxie/clients/go/metrics"
+	"github.com/court-vision/typestry/go/dataplatform"
 )
 
 // measured waits for n points of a metric: a stream's come once its handler is through.
@@ -133,5 +134,28 @@ func TestWhyAStreamEnded(t *testing.T) {
 	streamed(sheetOnly, time.Minute, endBehind)
 	if p := points()[0]; p.Outcome != "refused" || p.Why == nil || *p.Why != "it fell behind" || *p.Value != 60 {
 		t.Errorf("%+v", p)
+	}
+}
+
+func TestWhichChangeHasANewPlay(t *testing.T) {
+	const wembys = "0022600400"
+	n, tip := newest{}, time.Date(2026, 12, 12, 1, 0, 0, 0, time.UTC)
+	change := func(minute int, final bool) dataplatform.PlaysChange {
+		at := tip.Add(time.Duration(minute) * time.Minute)
+		return dataplatform.PlaysChange{GameID: wembys, Final: final, Plays: []dataplatform.GamePlay{{HappenedAt: &at}}}
+	}
+	for i, one := range []struct {
+		change dataplatform.PlaysChange
+		is     bool
+	}{
+		{change(20, false), false}, // the first since the wire started, which may correct an old one
+		{change(31, false), true},
+		{change(25, false), false},
+		{change(32, true), true},
+		{change(12, true), false}, // a correction after the end
+	} {
+		if _, is := n.played(one.change); is != one.is {
+			t.Errorf("%d: %t", i, is)
+		}
 	}
 }

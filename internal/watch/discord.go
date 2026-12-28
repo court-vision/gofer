@@ -13,13 +13,17 @@ import (
 
 const (
 	postTimeout = 10 * time.Second
-	// messageMax is Discord's limit for a message, in characters.
+	// messageMax is Discord's limit for a message. It says characters. We count as UTF-16
+	// does, where an emoji is two, so that a full message fits however Discord counts.
 	messageMax = 2000
 )
 
 // ErrNoWebhook: Discord doesn't know the webhook (any more), so no message will ever
 // arrive.
 var ErrNoWebhook = errors.New("Discord doesn't know the webhook in ALERT_WEBHOOK_URL")
+
+// ErrRefused: Discord won't have this message, however often it is sent.
+var ErrRefused = errors.New("Discord refuses the message")
 
 // NewDiscord returns what posts a message to the webhook. Its errors never hold the
 // webhook's address.
@@ -61,6 +65,8 @@ func NewDiscord(webhook string) func(context.Context, string) error {
 			return nil
 		case resp.StatusCode == http.StatusUnauthorized, resp.StatusCode == http.StatusNotFound:
 			return ErrNoWebhook
+		case resp.StatusCode == http.StatusBadRequest:
+			return ErrRefused
 		}
 		// 429 and 5xx, and the 403 that Discord's edge gives a crowded address, pass.
 		return fmt.Errorf("Discord answered %d", resp.StatusCode)

@@ -299,7 +299,7 @@ plus `retry: 2000` when it opens, a `: ping` comment every 20 s, and an end afte
 | `LIVE_WIRE_TOKEN` | required | What the clock sends with each sheet and each batch of plays. |
 | `PORT` | `8083` | Railway injects it. |
 | `LIVE_WIRE_ORIGINS` | `https://www.courtvision.dev,https://courtvision.dev,http://localhost:3000` | Pages allowed to open a stream. |
-| `LIVE_WIRE_MAX_STREAMS` / `LIVE_WIRE_MAX_PER_ADDR` | `2000` / `8` | Caps (503 / 429 past them, with `Retry-After`). |
+| `LIVE_WIRE_MAX_STREAMS` / `LIVE_WIRE_MAX_PER_ADDR` | `2000` / `8` | Caps (503 / 429 past them, with `Retry-After`). Each tab a full wire turns away is logged as `wire_full`. |
 | `LIVE_WIRE_BUFFER` | `64` | Events a stream may fall behind before it is cut. |
 | `LIVE_WIRE_HEARTBEAT` / `LIVE_WIRE_STREAM_LIFE` | `20s` / `10m` | |
 | `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy ([moxie](https://github.com/court-vision/moxie)): its private URL, and its bearer. Without both, nothing is measured. |
@@ -358,8 +358,8 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notif
 `cmd/watcher` asks every service once a minute whether it is up, and posts to a Discord channel when one isn't and when it is back. It took the place of Better Stack in December 2026, and it is the one loop we run beside the clock's (James, 2026-12-28: "This is exempt from my no loop / poll rule since it's essentially an external service"). It stands apart from what it watches: it posts to Discord by itself, not through the notifier or the metrics proxy, it needs no database, and what it knows is in memory.
 
 - **Up** is a 2xx within ten seconds. Two misses in a row are news, and so are two good answers after that, so a deploy or a hiccup says nothing. What changes in one round is one message. A refusal's own words go with it when they are plain text: `🔴 clock is down: answered 503, nothing got done for 11 minutes`.
-- **A message Discord didn't take** is sent again after the next round, with how old it is.
-- **As it starts** it posts how many services it watches and who didn't answer. `/health` answers `503` until Discord has taken a message, so a build that can't tell anybody never replaces one that can. A webhook that is gone ends the process, and Railway's webhook for crashes tells the owners.
+- **A message Discord didn't take** is sent again after the next round, with how old it is. Of one it refuses for good (`400`) the lines go one by one, and a line it still refuses goes without its reason, which is then in the log: no news is lost, and none waits behind it.
+- **As it starts** it posts how many services it watches and who didn't answer. `/health` answers `503` until Discord has taken a message, so a build that can't tell anybody never replaces one that can. A webhook that is gone, or one that refuses everything, ends the process, and Railway's webhook for crashes tells the owners.
 - **What it can't tell:** that Railway itself is down, since it runs there. https://status.railway.com has a Subscribe button for that.
 
 | Variable (`watcher`) | Default | |
@@ -497,8 +497,14 @@ command from the desk still works on it. Its timer comes back when `Timers/rows/
 for the metrics proxy's two), which the next deploy of this service does by itself, and so does the next turn of the day (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
 
 Deploys: an invocation can outlive a deploy (the write retries for up to six hours), and Restate retries it
-at the same address, so it replays its journal on the new build. A change to the order, names or inputs of
-a handler's steps is a new handler under a new name, with the old one kept until nothing in flight uses it.
+at the same address, so it replays its journal on the new build. It has to come to the same steps there, in the same
+order. So a change to what a handler that is live does is a new handler under a new name, with the old one kept until
+nothing in flight uses it: another step, order, name or input, a step taken under another condition, a return before
+one, or another function that serves the name. Such a pull request goes in at any hour. Where nothing can be in flight
+for long, the handler may be changed in place instead, and that pull request waits: not from 3 to 7 AM ET, nor in the
+hour before the first tip-off, and look in Restate's UI for calls that are running or trying again.
+`internal/flows/testdata/journal.txt` lists each handler's steps and the function that serves it, and a test fails when
+the code has others. It doesn't see a condition or a return that changed: that is for you to notice.
 `LEAGUES_IN_FLOWS` decides which times of a list are sent on, so a `Timers/game-nights/fire` that the deploy flipping it
 stops in the few milliseconds between its answer and its sends no longer matches its journal either. Restate then shows
 it failing with RT0016 again and again: kill it there. The list is asked for again as this service starts.
