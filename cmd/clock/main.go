@@ -66,7 +66,13 @@ func main() {
 		nights.Offer(answer)
 	}
 	sched := scheduler.New(log)
-	for _, def := range jobs.RegisterAll(client, restate, live, rep, log) {
+	defs := jobs.RegisterAll(client, restate, live, rep, log)
+	if cfg.MetricsToken != "" {
+		defs = append(defs, jobs.Hardware(cfg.HardwareServices, cfg.MetricsToken, log))
+	} else {
+		log.Warn().Str("event", "hardware_off").Msg("METRICS_URL and METRICS_TOKEN are not set: nobody is asked what memory and processor they take")
+	}
+	for _, def := range defs {
 		if err := sched.Register(def); err != nil {
 			log.Fatal().Err(err).Str("job", def.Name).Msg("failed to register job")
 		}

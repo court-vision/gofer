@@ -105,6 +105,12 @@ func TestOnlyTheCallsAndHealthAreServed(t *testing.T) {
 			t.Errorf("%s: %d", path, w.Code)
 		}
 	}
+	// The clock asks for a reading with the metrics proxy's token, which nobody has here
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/hardware", nil))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("/hardware: %d", w.Code)
+	}
 }
 
 func TestEachCallIsMeasured(t *testing.T) {

@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"gofer/internal/addresses"
 )
 
 // Config holds all configuration for the clock service (cmd/clock).
@@ -25,10 +27,13 @@ type Config struct {
 	LiveWireURL   string
 	LiveWireToken string
 
-	// The metrics proxy (the repo moxie), which hears how every run and every beat went.
-	// Optional: without both, nobody does, which is for a local run.
-	MetricsURL   string
-	MetricsToken string
+	// The metrics proxy (the repo moxie): its private URL, and its bearer, which every service
+	// that sends to it has. It hears how every run and every beat went, and the clock has the
+	// services in HardwareServices (HARDWARE_SERVICES, name=address) and itself measure what they
+	// take. Optional, for a local run, but both or neither.
+	MetricsURL       string
+	MetricsToken     string
+	HardwareServices []addresses.Service
 
 	// RestateIngressURL is Restate's ingress, through which the clock reaches the
 	// durable flows (internal/flows): it tells the night's object where the night
@@ -78,6 +83,11 @@ func Load() (*Config, error) {
 		LogJSON:           getEnvBoolOrDefault("LOG_JSON", true),
 	}
 
+	var err error
+	if cfg.HardwareServices, err = addresses.Read("HARDWARE_SERVICES", os.Getenv("HARDWARE_SERVICES")); err != nil {
+		return nil, err
+	}
+
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -95,6 +105,12 @@ func (c *Config) Validate() error {
 	}
 	if u, err := url.Parse(c.RestateIngressURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("RESTATE_INGRESS_URL is required, an http(s) URL: %q", c.RestateIngressURL)
+	}
+	if (c.MetricsURL == "") != (c.MetricsToken == "") {
+		return errors.New("METRICS_URL and METRICS_TOKEN go together, and one of them is not set")
+	}
+	if len(c.HardwareServices) > 0 && c.MetricsToken == "" {
+		return errors.New("HARDWARE_SERVICES needs METRICS_TOKEN: no service answers without it")
 	}
 	return nil
 }

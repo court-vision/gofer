@@ -59,9 +59,11 @@ func main() {
 		log.Fatal().Err(err).Msg("flows handler")
 	}
 	// GET /working is for the watcher, unsigned like Railway's health check: 503 once no
-	// source has been read for a while, which /health doesn't tell.
+	// source has been read for a while, which /health doesn't tell. POST /hardware is the
+	// clock's to call, with the metrics proxy's token.
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /working", working.Handler(services.LastRead))
+	mux.HandleFunc("POST /hardware", metrics.ServeHardware())
 	mux.Handle("/", handler)
 	srv := flows.HTTPServer("[::]:"+cfg.Port, mux)
 
