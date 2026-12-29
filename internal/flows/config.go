@@ -22,23 +22,15 @@ type Config struct {
 	// caller (Unsigned), for a local run only.
 	IdentityKeys []string
 	Unsigned     bool
-	// DATA_PLATFORM_URL, FEATURES_SERVER_ENDPOINT and FEATURES_TOKEN: the data platform's
-	// step routes, which take Token too, and the pricing engine. Without both addresses
-	// this service has no game nights (GameNights). With the data platform's, the runs
-	// of the flows' jobs are reported to it.
+	// DATA_PLATFORM_URL, FEATURES_SERVER_ENDPOINT and FEATURES_TOKEN, METRICS_URL and METRICS_TOKEN:
+	// the data platform's step routes, which take Token too and where the runs of the flows' jobs
+	// are reported, the pricing engine, and the metrics proxy (the repo moxie).
 	DataPlatformURL string
 	FeaturesURL     string
 	FeaturesToken   string
-	// METRICS_URL and METRICS_TOKEN: the metrics proxy (the repo moxie), whose jobs of the
-	// calendar are run here with the game nights. Without them those aren't run at all.
-	MetricsURL   string
-	MetricsToken string
-	// SOURCES_IN_FLOWS: true once the outside sources and what follows from them are the
-	// flows' (Source, NewsReader, LateScratch, Team, the calendar's pre-game), which needs
-	// the game nights. The clock's variable of that name goes with it, after this one.
-	Sources bool
-	// LEAGUES_IN_FLOWS: true once our copy of each fantasy league is kept (League). It needs
-	// the game nights, whose list of timers the leagues' are on.
+	MetricsURL      string
+	MetricsToken    string
+	// LEAGUES_IN_FLOWS: true once our copy of each fantasy league is kept (League).
 	Leagues  bool
 	LogLevel string
 	LogJSON  bool
@@ -82,24 +74,18 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			cfg.IngressURL = u.Scheme + "://" + u.Host
 		}
 	}
-	if cfg.BackendURL == "" || cfg.Token == "" {
-		return cfg, fmt.Errorf("BACKEND_INTERNAL_URL and PIPELINE_API_TOKEN are required")
-	}
-	for name, on := range map[string]*bool{"SOURCES_IN_FLOWS": &cfg.Sources, "LEAGUES_IN_FLOWS": &cfg.Leagues} {
-		raw := getenv(name)
-		if raw == "" {
-			continue
-		}
-		var err error
-		if *on, err = strconv.ParseBool(raw); err != nil {
-			return cfg, fmt.Errorf("%s is not true or false: %q", name, raw)
-		}
-		if *on && !cfg.GameNights() {
-			return cfg, fmt.Errorf("%s needs the game nights: DATA_PLATFORM_URL and FEATURES_SERVER_ENDPOINT", name)
+	for _, name := range []string{"BACKEND_INTERNAL_URL", "PIPELINE_API_TOKEN", "DATA_PLATFORM_URL", "FEATURES_SERVER_ENDPOINT",
+		"FEATURES_TOKEN", "METRICS_URL", "METRICS_TOKEN"} {
+		if getenv(name) == "" {
+			return cfg, fmt.Errorf("%s is required", name)
 		}
 	}
-	if (cfg.MetricsURL == "") != (cfg.MetricsToken == "") {
-		return cfg, fmt.Errorf("METRICS_URL and METRICS_TOKEN go together, and one of them is not set")
+	if raw := getenv("LEAGUES_IN_FLOWS"); raw != "" {
+		on, err := strconv.ParseBool(raw)
+		if err != nil {
+			return cfg, fmt.Errorf("LEAGUES_IN_FLOWS is not true or false: %q", raw)
+		}
+		cfg.Leagues = on
 	}
 	if len(cfg.IdentityKeys) == 0 && !cfg.Unsigned {
 		return cfg, fmt.Errorf("RESTATE_IDENTITY_KEYS is required (Restate's public key, publickeyv1_...; " +
@@ -117,10 +103,6 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	return cfg, nil
 }
-
-// GameNights says whether this service runs the game nights (Night, Morning,
-// Calendar and Engine): it has the address of each service they call.
-func (c Config) GameNights() bool { return c.DataPlatformURL != "" && c.FeaturesURL != "" }
 
 func or(v, fallback string) string {
 	if v == "" {

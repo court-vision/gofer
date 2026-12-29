@@ -134,9 +134,9 @@ func TestLastDone(t *testing.T) {
 	success.FromClock = true
 
 	r.send(sampleReport()) // a failure
-	fromEvents := success
-	fromEvents.FromClock = false
-	r.send(fromEvents)
+	fromATimer := success
+	fromATimer.FromClock = false
+	r.send(fromATimer)
 	status = http.StatusUnprocessableEntity
 	r.send(success) // the data-platform refused the report
 	if at := r.LastDone(); !at.IsZero() {

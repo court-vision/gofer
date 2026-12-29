@@ -58,14 +58,3 @@ func metricsEndToEnd(t *testing.T, proxy, platform *fakeBackend) {
 	}
 	waitUntil(t, "the clean-up reported under its own name", func() bool { return reported(t, platform)[cleanUpJob] == "success 200" })
 }
-
-// leaveCleanUpTimed has the clean-up hold a timer that comes due once the proxy's address is gone.
-func leaveCleanUpTimed(t *testing.T, proxy *fakeBackend) {
-	proxy.answers(metrics.RunJobPath(cleanUpJob), jobDone("nothing to drop", 24*time.Hour))
-	proxy.answers(metrics.ReadTimersPath(), metricsTimers(metrics.Timer{Job: metrics.JobMetricsCleanUp, DueAt: *soon(4 * time.Second)}), metricsTimers())
-	AskToRestore(t.Context(), ingress.New(ingressAt, testToken), []string{metricsKey}, zerolog.Nop())
-	waitUntil(t, "the clean-up timed", func() bool {
-		s := stateOf(t, backend.CalendarObject, cleanUpJob)
-		return s["timer"] != "" && dueIn(s) < 10*time.Second
-	})
-}
