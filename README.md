@@ -56,9 +56,11 @@ gofer/
 │   └── keygen/main.go         # Makes that key on the first boot
 ├── internal/
 │   ├── config/config.go       # The clock's env var loading and validation (global settings only)
+│   ├── addresses/             # Reads a setting that lists services (name=address), for the clock and the watcher
 │   ├── jobs/registry.go       # THE job table — one JobDef per scheduled job
 │   ├── jobs/tick.go           # The beats for the outside sources, once reading them is the flows'
 │   ├── jobs/plays.go          # Reads the plays of the games a live-stats answer says are due, beside that job
+│   ├── jobs/hardware.go       # Has every service measure the memory and processor it takes
 │   ├── scheduler/scheduler.go # gocron wrapper: UTC, singleton mode, per-job timeout, run history, event runs (RunEvents)
 │   ├── events/                # The events listener: LISTEN cv_events, ops.events reads, due timers, catch-up, 10-min backstop
 │   ├── task/                  # Task interface + TriggerTask (fire-and-forget POST) and PollTask (start job, poll to completion)
@@ -90,7 +92,7 @@ All schedules are evaluated in **UTC** (`gocron.WithLocation(time.UTC)`). NBA ga
 
 **With `RESTATE_INGRESS_URL` set, the game nights are the durable flows'** (see **The game nights** under **Durable flows on Restate**). `post-game`, `daily-rankings`, `analyst`, `playoffs`, `preseason-market`, `data-quality` and `question-retention` are then not registered here, and `engine-rerun` has no clock: it pokes the engine's object on `verdict.changed`, `note.changed`, `schedule.changed`, `player_team.changed` and `projections.stored`. Without it the clock runs everything in this table.
 
-**With `SOURCES_IN_FLOWS=true` as well, so are the outside sources** (see **The outside sources**). The clock then runs `live-stats` and nothing else of its own: `availability`, `news`, `player-profiles` and `schedule-sync` keep their schedules, but each is one signed beat to its source's object, which has it read (`tick.go`). The jobs that take events (`pre-game`, `news-claims`, `dime-checkins`, `dime-events`, `late-scratch`, `engine-rerun`) aren't registered, so the listener isn't opened and `DATABASE_URL` isn't used. A beat Restate doesn't take is sent again until the job's timeout (90 s, 4 minutes, and an hour for the daily and the weekly one) and only then reported as a failure; a read is reported by the flows, under the same name.
+**With `SOURCES_IN_FLOWS=true` as well, so are the outside sources** (see **The outside sources**). The clock then runs `live-stats` and `hardware` and nothing else of its own: `availability`, `news`, `player-profiles` and `schedule-sync` keep their schedules, but each is one signed beat to its source's object, which has it read (`tick.go`). The jobs that take events (`pre-game`, `news-claims`, `dime-checkins`, `dime-events`, `late-scratch`, `engine-rerun`) aren't registered, so the listener isn't opened and `DATABASE_URL` isn't used. A beat Restate doesn't take is sent again until the job's timeout (90 s, 4 minutes, and an hour for the daily and the weekly one) and only then reported as a failure; a read is reported by the flows, under the same name.
 
 | Job | UTC schedule | Eastern equivalent | Endpoint (`POST`) | Data-platform gate |
 |---|---|---|---|---|
@@ -112,6 +114,7 @@ All schedules are evaluated in **UTC** (`gocron.WithLocation(time.UTC)`). NBA ga
 | `late-scratch` | event `verdict.reaction` only | when the availability run records a late scratch | backend API `/v1/internal/jobs/events/late-scratch` | Each change is answered on every team whose Late scratches level is notify or act, in the order the verdicts changed, and the owner emailed. The backend answers each change once however often it is sent, and `500` when one must be sent again. Its request gets 9 minutes of the job's 10. Registered only when `BACKEND_INTERNAL_URL` is set. |
 | `question-retention` | `20 9 * * *` | daily 09:20 UTC | backend API `/v1/internal/jobs/ai/questions/redact` | Nulls the text and context of AI questions past 90 days; `500` when the sweep failed (the next day's tries again). Registered only when `BACKEND_INTERNAL_URL` is set (until step 3 each API worker ran the sweep in a loop of its own). |
 | `data-quality` | `CRON_TZ=America/New_York 0 7 * * *` | 7:00 AM ET (12:00 UTC in EST, 11:00 in EDT) | `/v1/internal/quality/run?triggered_by=gofer` | The morning check: the data-platform's quality suite (every table's structure, the last due night's tables against each other, and whether each pipeline ran when it was due), a few seconds of SQL. Each check is a point of a metric of the data platform's: a critical one that failed pushes to the owners at once, and the warnings go in the metrics proxy's email ten minutes later. The clock is the day turning: by 7 AM last night is due, so every morning has a night to check. Until 2026-12 a GitHub Actions schedule meant for 11:00 UTC that fired anywhere from 02:00 to 20:00 UTC. |
+| `hardware` | `*/5 * * * *` | every 5 minutes | `/hardware` of each service in `HARDWARE_SERVICES` | Has every service measure the memory and processor it takes (**Hardware**, below). Not in the registry but in [`hardware.go`](internal/jobs/hardware.go), and it runs whatever the flows have. Registered only when `METRICS_URL` and `METRICS_TOKEN` are set. |
 
 Job-level settings that apply to all of the above:
 
@@ -119,7 +122,15 @@ Job-level settings that apply to all of the above:
 - **Timeout** — every trigger job except `live-stats` cancels its request context after 5 minutes (`data-quality` after 3, `availability`, `dime-checkins`, `question-retention`, `engine-rerun`, `analyst` and `dime-events` after 2, `news` after 4, `late-scratch` after 10). The batch endpoints return immediately and do their work in the background, so this only bites if the data-platform is hung; `availability` and `news` answer when their pipeline finishes. Some requests may run past `REQUEST_TIMEOUT`: `dime-checkins` 45 s, `question-retention` 90 s, `data-quality` 2 minutes, `late-scratch` 9 minutes, and `news` its whole 4 minutes, so a slow tick isn't cancelled and retried while the first still runs, and a tick whose pipeline answered 200 with status `error` is reported as failed.
 - **Reporting** — after every run, `TriggerTask` POSTs a `RunReport` (`job_name`, timings, HTTP status, attempts, error, response snippet) to `/v1/internal/cron/job-runs`. The `job_name` is the registry name, which is what the data-platform dashboard keys on.
 
-All of this lives in one file: [`internal/jobs/registry.go`](internal/jobs/registry.go). The table above is asserted by `internal/jobs/registry_test.go`, so a schedule edit has to be made in both places.
+All of this but `hardware` lives in one file: [`internal/jobs/registry.go`](internal/jobs/registry.go). The table above is asserted by `internal/jobs/registry_test.go`, so a schedule edit has to be made in both places.
+
+### Hardware
+
+A service's metrics client (the repo [moxie](https://github.com/court-vision/moxie)) reads what its container takes and pushes that itself, but it has no clock. This one is it (James, 2026-12-29: "This is the type of thing it was made for"): every five minutes the clock calls `POST /hardware` on each service in `HARDWARE_SERVICES`, all at once and with `METRICS_TOKEN`, and measures its own container beside that. It keeps none of the numbers. How often is `hardwareClock` in [`hardware.go`](internal/jobs/hardware.go), and nothing else goes by it.
+
+- **A service that doesn't answer** costs the others nothing, and isn't asked twice: the next reading is five minutes off. Each ask is a point of the metric `hardware.asked`, which is a warning in the morning's email after twelve misses in a row, an hour. So these runs aren't reported to the data-platform's job runs.
+- **A new service** needs the route, one line with the metrics client, and a line in `HARDWARE_SERVICES`. `postgres` in it is a route of the data-platform's, which has the database read the same files.
+- **Leave out a service that sleeps when idle** (`sqlmate`), since asking would keep it awake.
 
 ## Events
 
@@ -163,7 +174,7 @@ Keys are sorted arrays of what the write touched. The same kind and keys from se
 
 James's rule (2026-12-09, 2026-12-13): build as if every change arrives as a pushed event, and "there should be no concept of a no-op event". So:
 
-- A clock is for an outside source we can't make push to us (the NBA's box scores and schedule, ESPN, the news feeds) or for the fantasy day turning, never to find out whether our own data changed.
+- A clock is for an outside source we can't make push to us (the NBA's box scores and schedule, ESPN, the news feeds) or for the fantasy day turning, never to find out whether our own data changed. `hardware` is the one that asks our own services something: what a container takes changes all the time and no write says so.
 - A write to our own tables that some job acts on records an event (a trigger, or `ops.emit_event` in the writer's transaction), and only when that job has something to do with it: `dime.news` is recorded for news about a rostered player, not for every item.
 - A job that runs at a time of its own (a team's pre-game window, a night's next post-game look, the postseason's mornings) holds that time as a due event, which its endpoint writes after each look (`ops.emit_due`). Outside its stretch of the calendar it sets one look at the stretch's start, not one a day.
 - The endpoints still check what they are asked and answer `200` with nothing done when the moment has passed (a game moved, a lock held): that guards the exception, it is not how a job finds its work. No game times are hardcoded here.
@@ -203,6 +214,8 @@ All defined in [`internal/config/config.go`](internal/config/config.go). Duratio
 | `SOURCES_IN_FLOWS` | no | `false` | `true`: the outside sources are the flows' too (see **The outside sources**), so the clock runs `live-stats` and a beat for each source. Needs `RESTATE_INGRESS_URL`, and `flows` with the same variable first. Without the one, or neither true nor false, the clock doesn't start. |
 | `LIVE_WIRE_URL` | no | — | Origin of the **live wire** (see **The live wire**), on Railway's private network. Each live-stats answer's sheet is sent to `$LIVE_WIRE_URL/v1/sheet`, and what each read of the plays changed to `/v1/plays`. Unset (or no token): they go nowhere (the plays are still read, and kept). |
 | `LIVE_WIRE_TOKEN` | no | — | Bearer token for the live wire; a reference to the wire's variable of the same name. |
+| `METRICS_URL`, `METRICS_TOKEN` | no | — | The metrics proxy: its private URL, and its bearer, which every service that sends to it has. With them the clock runs `hardware`. One without the other, and the clock doesn't start. |
+| `HARDWARE_SERVICES` | no | — | Whom `hardware` asks: `name=address`, one a line, the address being private and of the route, `features=http://${{features.RAILWAY_PRIVATE_DOMAIN}}:${{features.PORT}}/hardware`. Unset: the clock measures itself alone. |
 | `MAX_RETRIES` | no | `3` | Retries per trigger on network errors, `429`, and `5xx`. |
 | `INITIAL_BACKOFF` | no | `2s` | First retry delay. |
 | `MAX_BACKOFF` | no | `30s` | Ceiling for exponential backoff. |
@@ -340,7 +353,7 @@ Nothing else changes: `cmd/clock/main.go` registers whatever the registry return
 
 The `clock` service, built from `Dockerfile.clock` (`RAILWAY_DOCKERFILE_PATH`), always on (this is **not** a Railway cron-schedule service — the process schedules itself).
 
-- Variables: `DATA_PLATFORM_URL` (the data-platform on the private network, `http://data-platform:8001`), `PIPELINE_API_TOKEN` (must match the data-platform's), `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`, the private URL, for events), `FEATURES_SERVER_ENDPOINT` and `FEATURES_TOKEN` (references to the backend's variables of those names), `BACKEND_INTERNAL_URL` (a reference to the data-platform's), `RESTATE_INGRESS_URL` once the game nights are the flows', optionally `LOG_LEVEL`.
+- Variables: `DATA_PLATFORM_URL` (the data-platform on the private network, `http://data-platform:8001`), `PIPELINE_API_TOKEN` (must match the data-platform's), `DATABASE_URL` (`${{Postgres.DATABASE_URL}}`, the private URL, for events), `FEATURES_SERVER_ENDPOINT` and `FEATURES_TOKEN` (references to the backend's variables of those names), `BACKEND_INTERNAL_URL` (a reference to the data-platform's), `RESTATE_INGRESS_URL` once the game nights are the flows', `METRICS_URL`, `METRICS_TOKEN` and `HARDWARE_SERVICES`, optionally `LOG_LEVEL`.
 - Health check: `GET /health` on Railway's `PORT` (the service falls back to it when `HTTP_PORT` is unset). Always `200` while the process runs, so a failing check means the process is down, not degraded.
 - Alerts: none from this service — see **Alerting**. The project webhook for failed, crashed and out-of-memory deploys points at the data-platform's `/v1/webhooks/railway`.
 - Restart policy: always. On `SIGTERM` the scheduler stops accepting ticks, in-flight runs get `DRAIN_TIMEOUT` to finish, then the HTTP server closes.
@@ -553,7 +566,7 @@ lists it, the process exits with an error and Railway starts it again.
 | `DATA_PLATFORM_URL` | — | The data platform's private URL (`http://data-platform:8001`): the looks, and where every run is reported. Without it or the next one, the game nights are not served (a warning at startup says so). |
 | `FEATURES_SERVER_ENDPOINT` | — | The features service's private URL (the pricing engine), as the backend has it. |
 | `FEATURES_TOKEN` | — | Its bearer, as the backend has it. |
-| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. With the game nights, the calendar then runs its jobs. Without them those aren't run, and one without the other is refused at startup. |
+| `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. With the game nights, the calendar then runs its jobs, and `POST /hardware` has this service measure what it takes. Without them neither is done, and one without the other is refused at startup. |
 | `SOURCES_IN_FLOWS` | `false` | `true`: `Source`, `NewsReader`, `LateScratch` and `Team` are served, and the calendar's `pre-game`. Needs the game nights (the service doesn't start otherwise). |
 | `LEAGUES_IN_FLOWS` | `false` | `true`: `League` is served (see **The leagues**). Needs the game nights (the service doesn't start otherwise). |
 | `RESTATE_ADMIN_URL` | — | Restate's admin API (`http://${{restate.RAILWAY_PRIVATE_DOMAIN}}:9070`). Unset: no registration. |

@@ -6,6 +6,7 @@ import (
 	"os/signal"
 	"sort"
 	"syscall"
+	"time"
 	_ "time/tzdata" // the image has no zoneinfo; the ET clocks (CRON_TZ=America/New_York) need it
 
 	"gofer/internal/config"
@@ -18,6 +19,8 @@ import (
 	"gofer/internal/scheduler"
 	"gofer/internal/server"
 	"gofer/internal/wire"
+
+	"github.com/court-vision/moxie/clients/go/metrics"
 )
 
 func main() {
@@ -33,6 +36,7 @@ func main() {
 		Str("http_port", cfg.HTTPPort).
 		Dur("drain_timeout", cfg.DrainTimeout).
 		Msg("clock starting")
+	metrics.Start(metrics.Settings{Service: "clock", URL: cfg.MetricsURL, Token: cfg.MetricsToken, Log: logger.Slog(log)})
 
 	client := pipeline.NewClient(cfg, log)
 	rep := reporter.New(cfg.DataPlatformURL, cfg.PipelineAuth, log)
@@ -96,7 +100,13 @@ func main() {
 		plays.Offer(answer)
 		nightToFlows(answer)
 	}
-	for _, def := range jobs.RegisterAll(client, targets, rep, log) {
+	defs := jobs.RegisterAll(client, targets, rep, log)
+	if cfg.MetricsToken != "" {
+		defs = append(defs, jobs.Hardware(cfg.HardwareServices, cfg.MetricsToken, log))
+	} else {
+		log.Warn().Str("event", "hardware_off").Msg("METRICS_URL and METRICS_TOKEN are not set: nobody is asked what memory and processor they take")
+	}
+	for _, def := range defs {
 		if err := sched.Register(def); err != nil {
 			log.Fatal().Err(err).Str("job", def.Name).Msg("failed to register job")
 		}
@@ -170,6 +180,8 @@ func main() {
 	case <-ctx.Done():
 		log.Warn().Msg("events listener drain timeout exceeded")
 	}
+
+	metrics.Stop(3 * time.Second)
 
 	log.Info().Msg("shutdown complete")
 }

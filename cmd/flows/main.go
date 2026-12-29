@@ -20,6 +20,7 @@ import (
 	"gofer/internal/logger"
 	"gofer/internal/working"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/restatedev/sdk-go/server"
 )
 
@@ -30,6 +31,7 @@ func main() {
 		os.Exit(1)
 	}
 	log := logger.Named("flows", cfg.LogLevel, cfg.LogJSON)
+	metrics.Start(metrics.Settings{Service: "flows", URL: cfg.MetricsURL, Token: cfg.MetricsToken, Log: logger.Slog(log)})
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
@@ -61,9 +63,11 @@ func main() {
 		log.Fatal().Err(err).Msg("flows handler")
 	}
 	// GET /working is for the watcher, unsigned like Railway's health check: 503 once no
-	// source has been read for a while, which /health doesn't tell.
+	// source has been read for a while, which /health doesn't tell. POST /hardware is the
+	// clock's to call, with the metrics proxy's token.
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /working", working.Handler(services.LastRead))
+	mux.HandleFunc("POST /hardware", metrics.ServeHardware())
 	mux.Handle("/", handler)
 	srv := flows.HTTPServer("[::]:"+cfg.Port, mux)
 
@@ -118,6 +122,7 @@ func main() {
 	if err := srv.Shutdown(shutdown); err != nil {
 		log.Error().Err(err).Msg("flows shutdown")
 	}
+	metrics.Stop(3 * time.Second)
 	log.Info().Msg("flows stopped")
 	if code != 0 {
 		cancel()
