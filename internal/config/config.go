@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"gofer/internal/addresses"
 )
 
 // Config holds all configuration for the clock service (cmd/clock).
@@ -24,6 +26,13 @@ type Config struct {
 	// go nowhere (the plays are still read, and kept).
 	LiveWireURL   string
 	LiveWireToken string
+
+	// The metrics proxy (the repo moxie): its private URL, and its bearer, which every service
+	// that sends to it has. Optional, but both or neither. With them the clock has the services
+	// in HardwareServices (HARDWARE_SERVICES, name=address) and itself measure what they take.
+	MetricsURL       string
+	MetricsToken     string
+	HardwareServices []addresses.Service
 
 	// RestateIngressURL is Restate's ingress, through which the clock reaches the
 	// durable flows (internal/flows): it tells the night's object where the night
@@ -59,6 +68,8 @@ func Load() (*Config, error) {
 		PipelineAuth:      os.Getenv("PIPELINE_API_TOKEN"),
 		LiveWireURL:       os.Getenv("LIVE_WIRE_URL"),
 		LiveWireToken:     os.Getenv("LIVE_WIRE_TOKEN"),
+		MetricsURL:        os.Getenv("METRICS_URL"),
+		MetricsToken:      os.Getenv("METRICS_TOKEN"),
 		RestateIngressURL: os.Getenv("RESTATE_INGRESS_URL"),
 		MaxRetries:        getEnvIntOrDefault("MAX_RETRIES", 3),
 		InitialBackoff:    getEnvDurationOrDefault("INITIAL_BACKOFF", 2*time.Second),
@@ -69,6 +80,11 @@ func Load() (*Config, error) {
 		DrainTimeout:      getEnvDurationOrDefault("DRAIN_TIMEOUT", 30*time.Second),
 		LogLevel:          getEnvOrDefault("LOG_LEVEL", "info"),
 		LogJSON:           getEnvBoolOrDefault("LOG_JSON", true),
+	}
+
+	var err error
+	if cfg.HardwareServices, err = addresses.Read("HARDWARE_SERVICES", os.Getenv("HARDWARE_SERVICES")); err != nil {
+		return nil, err
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -88,6 +104,12 @@ func (c *Config) Validate() error {
 	}
 	if u, err := url.Parse(c.RestateIngressURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("RESTATE_INGRESS_URL is required, an http(s) URL: %q", c.RestateIngressURL)
+	}
+	if (c.MetricsURL == "") != (c.MetricsToken == "") {
+		return errors.New("METRICS_URL and METRICS_TOKEN go together, and one of them is not set")
+	}
+	if len(c.HardwareServices) > 0 && c.MetricsToken == "" {
+		return errors.New("HARDWARE_SERVICES needs METRICS_TOKEN: no service answers without it")
 	}
 	return nil
 }
