@@ -28,6 +28,9 @@ type JobDef struct {
 	// rests while the data-platform answers that no game is on
 	// (task.TriggerTask.Resting), so its short tick is short only while games are.
 	Rest func(now time.Time) bool
+	// Aside marks a job that can end well while none of the clock's real work gets
+	// done, so its runs say nothing in LastDone.
+	Aside bool
 }
 
 // RecentRun captures basic outcome data for a single job execution.
@@ -170,7 +173,7 @@ func (s *Scheduler) finish(name string, start time.Time, err error) {
 	st.lastRun, st.lastDuration, st.lastResult, st.lastError = &now, now.Sub(start), result, said
 	st.runCount++
 	st.recentRuns = appendRun(st.recentRuns, RecentRun{TriggeredAt: start, Duration: st.lastDuration, Result: result})
-	if err == nil {
+	if err == nil && !st.def.Aside {
 		s.done = now
 	}
 	s.mu.Unlock()
@@ -243,7 +246,7 @@ func (s *Scheduler) Statuses() []JobStatus {
 	return statuses
 }
 
-// LastDone is when a run last ended well (zero: not yet).
+// LastDone is when a run last ended well (zero: not yet). Those of a job that is Aside don't count.
 func (s *Scheduler) LastDone() time.Time {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

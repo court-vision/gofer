@@ -23,7 +23,8 @@ import (
 // field is seconds.
 //
 // A clock is for an outside source only (the NBA, ESPN, the news feeds), which
-// can't tell us when it changes. Everything else is a durable flow (internal/flows,
+// can't tell us when it changes, and for what our services take of their machines
+// (Hardware, which cmd/clock adds to these). Everything else is a durable flow (internal/flows,
 // on Restate), which holds its own times and hears of a change from whatever made it.
 // A call should be one that has work (James, 2026-12-13: "there should be no concept
 // of a no-op event").

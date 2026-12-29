@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"gofer/internal/config"
 	"gofer/internal/ingress"
@@ -15,6 +16,8 @@ import (
 	"gofer/internal/scheduler"
 	"gofer/internal/server"
 	"gofer/internal/wire"
+
+	"github.com/court-vision/moxie/clients/go/metrics"
 )
 
 func main() {
@@ -31,6 +34,7 @@ func main() {
 		Str("http_port", cfg.HTTPPort).
 		Dur("drain_timeout", cfg.DrainTimeout).
 		Msg("clock starting")
+	metrics.Start(metrics.Settings{Service: "clock", URL: cfg.MetricsURL, Token: cfg.MetricsToken, Log: logger.Slog(log)})
 
 	client := pipeline.NewClient(cfg, log)
 	rep := reporter.New(cfg.DataPlatformURL, cfg.PipelineAuth, log)
@@ -62,7 +66,13 @@ func main() {
 		nights.Offer(answer)
 	}
 	sched := scheduler.New(log)
-	for _, def := range jobs.RegisterAll(client, restate, live, rep, log) {
+	defs := jobs.RegisterAll(client, restate, live, rep, log)
+	if cfg.MetricsToken != "" {
+		defs = append(defs, jobs.Hardware(cfg.HardwareServices, cfg.MetricsToken, log))
+	} else {
+		log.Warn().Str("event", "hardware_off").Msg("METRICS_URL and METRICS_TOKEN are not set: nobody is asked what memory and processor they take")
+	}
+	for _, def := range defs {
 		if err := sched.Register(def); err != nil {
 			log.Fatal().Err(err).Str("job", def.Name).Msg("failed to register job")
 		}
@@ -89,6 +99,8 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Error().Err(err).Msg("http server shutdown error")
 	}
+
+	metrics.Stop(3 * time.Second)
 
 	log.Info().Msg("shutdown complete")
 }

@@ -8,12 +8,15 @@ import (
 	"github.com/court-vision/moxie/clients/go/metrics"
 )
 
-// up has no rule: Discord hears of a service that is down from the watcher itself, at once
-// and whether or not the proxy is there. A reader takes a service whose last point is old
-// for one it knows nothing of: the watcher or the proxy is silent.
+// up has no rule about a service that is down: Discord hears of that from the watcher itself,
+// at once and whether or not the proxy is there. What the watcher can't tell anybody is that
+// it no longer runs. A reader takes a service whose last point is old for one it knows
+// nothing of: the watcher or the proxy is silent.
 var up = metrics.New(metrics.Spec{
 	Name: "service.up", Subject: "service", Unit: "ms",
 	About: "Whether a service is up, by the watcher's rounds: a point when that changes, and one every ten minutes. Its value is how long the health check took",
+	Silent: []metrics.Silent{{Hours: 2, Level: metrics.Warning, Title: "Nobody asks whether our services are up",
+		Do: "Look at the watcher on Railway: its last deploy, and its log. Until it runs again nothing tells you that a service is down."}},
 })
 
 // measure sends how the service is: as it changes, and again when its last point is old. An

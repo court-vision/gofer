@@ -22,9 +22,11 @@ import (
 // next team's daily actions or lineup alert falls due. One is the backend's,
 // question-retention, which redacts its questions' old texts. A job added to the data
 // platform's needs nothing here: its first time comes with the timers read at
-// startup (timers.go). Two are the metrics proxy's (the repo moxie): metrics-morning, its
-// one email with the warnings nobody has heard of yet, and metrics-clean-up, which lets go
-// of the points of days too long ago.
+// startup (timers.go). Three are the metrics proxy's (the repo moxie): metrics-morning, its
+// one email with the warnings nobody has heard of yet; metrics-clean-up, which lets go of
+// the points of days too long ago; and metrics-silence, which looks for what no longer runs.
+// That one is due when the first silence can be too long, and has no time while no metric
+// has a rule for it.
 //
 // look is the backend's word that something a job rests on has changed (a team was
 // added, which pre-game doesn't know yet), so it looks now.
@@ -47,6 +49,7 @@ const (
 	// The metrics proxy's
 	warningsJob = string(metrics.JobMetricsMorning)
 	cleanUpJob  = string(metrics.JobMetricsCleanUp)
+	silenceJob  = string(metrics.JobMetricsSilence)
 )
 
 // CalendarHandlers is every handler the object serves.
@@ -104,7 +107,7 @@ func (c Calendar) run(ctx context.Context, job string, look dataplatform.Look) (
 			return dataplatform.LookAnswer{}, err
 		}
 		return dataplatform.LookAnswer{Did: fmt.Sprintf("%d old questions redacted", swept.Redacted), DueAt: &swept.DueAt}, nil
-	case warningsJob, cleanUpJob:
+	case warningsJob, cleanUpJob, silenceJob:
 		done, err := c.Metrics.RunJob(ctx, job)
 		if err != nil {
 			return dataplatform.LookAnswer{}, err
