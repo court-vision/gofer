@@ -11,7 +11,7 @@ import (
 )
 
 // Metrics is the metrics proxy (the repo moxie), with its own token. It has no clock of its
-// own: its two jobs are the calendar's. Both are runs of a job like any other.
+// own: its jobs are the calendar's. Each run is one of a job like any other.
 type Metrics struct{ client }
 
 // NewMetrics returns a client; reports hears of each run of a job.

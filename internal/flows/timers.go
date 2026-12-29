@@ -20,7 +20,7 @@ import (
 // sent its time, which it keeps unless it already holds one as soon (timer.Time).
 // There is a list for each: the backend's under the key rows (pickups, lanes, asks and
 // its job of the calendar), the data platform's under game-nights (nights, mornings
-// and the calendar), and the metrics proxy's under metrics (its two jobs of the calendar).
+// and the calendar), and the metrics proxy's under metrics (its jobs of the calendar).
 //
 // The service asks for it each time it starts, and the calendar once
 // each day has turned. So a pickup, lane or ask stored some other way (by a hand-made
@@ -151,7 +151,7 @@ func (t Timers) metricsJobs(ctx restate.ObjectContext) (int, error) {
 	}
 	for _, due := range list.Timers {
 		switch job := string(due.Job); job {
-		case warningsJob, cleanUpJob:
+		case warningsJob, cleanUpJob, silenceJob:
 			giveTime(ctx, backend.CalendarObject, job, due.DueAt)
 		default: // the calendar would run it as somebody else's
 			ctx.Log().Error("the metrics proxy times a job that this build doesn't have of it", "job", job)

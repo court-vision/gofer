@@ -375,7 +375,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notif
 - **Up** is a 2xx within ten seconds. Two misses in a row are news, and so are two good answers after that, so a deploy or a hiccup says nothing. What changes in one round is one message. A refusal's own words go with it when they are plain text: `🔴 clock is down: answered 503, nothing got done for 11 minutes`.
 - **A message Discord didn't take** is sent again after the next round, with how old it is. Of one it refuses for good (`400`) the lines go one by one, and a line it still refuses goes without its reason, which is then in the log: no news is lost, and none waits behind it.
 - **As it starts** it posts how many services it watches and who didn't answer. `/health` answers `503` until Discord has taken a message, so a build that can't tell anybody never replaces one that can. A webhook that is gone, or one that refuses everything, ends the process, and Railway's webhook for crashes tells the owners.
-- **Who is up is measured too** (`service.up`): a point for each service as that changes, and one every ten minutes, with how long its health check took. The ops dashboard's map of the services goes by it. It has no rule, since Discord hears first, and the watcher goes by nothing that comes of it: without the proxy it watches just the same.
+- **Who is up is measured too** (`service.up`): a point for each service as that changes, and one every ten minutes, with how long its health check took. The ops dashboard's map of the services goes by it. No rule is about a service that is down, since Discord hears first, and the watcher goes by nothing that comes of it: without the proxy it watches just the same. One rule is about the watcher: when no point came for two hours it no longer runs, and the morning email says so.
 - **What it can't tell:** that Railway itself is down, since it runs there. https://status.railway.com has a Subscribe button for that.
 
 | Variable (`watcher`) | Default | |
@@ -418,7 +418,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Checkin` ([`checkin.go`](internal/flows/checkin.go)) | one of Dime's check-ins (its id) | `run`: the whole check-in, in one step that is asked again when it breaks off | none |
 | `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
 | `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
-| `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of) and `metrics-clean-up` (old points go) | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
+| `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of), `metrics-clean-up` (old points go) and `metrics-silence` (something may no longer run) | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
 | `Engine` ([`engine.go`](internal/flows/engine.go)) | `nba` | `poke` (unsigned), from the flows, and from the data platform when something is changed by hand | the pricing engine prices again, and the night's new prices are kept |
 | `Source` ([`source.go`](internal/flows/source.go)) | an outside source: `availability`, `news`, `profiles`, `schedule` | `tick`, from the clock: its beat | reads the source, and passes on everything stored since the last answer |
 | `NewsReader` ([`news_reader.go`](internal/flows/news_reader.go)) | `nba` | none: the news source's look sends it its time | a model reads the unread news |
@@ -453,7 +453,7 @@ calls `Timers/rows/restore`: the backend lists every pending pickup, active lane
 time (`/v1/internal/flows/timers`), and each object is sent its own, which it keeps unless it already holds
 one as soon. `Timers/game-nights/restore` does the same with the data platform's list (its route of the same
 path): every night, morning and calendar job that has a time; and `Timers/metrics/restore` with the metrics proxy's
-(`/v1/timers`), its two jobs. All are read again each day once the day has turned,
+(`/v1/timers`), its jobs. All are read again each day once the day has turned,
 by the calendar's `day-turn`, so a row stored outside the flows, moved by hand, whose word was lost, or lost with
 Restate's storage is timed again within a day. Calling `Timers` / `rows` (or `game-nights`, `metrics`) / `restore` in Restate's UI does it at once.
 
@@ -474,7 +474,7 @@ lists it, the process exits with an error and Railway starts it again.
 | `DATA_PLATFORM_URL` | required | The data platform's private URL (`http://data-platform:8001`): the looks. |
 | `FEATURES_SERVER_ENDPOINT` | required | The features service's private URL (the pricing engine), as the backend has it. |
 | `FEATURES_TOKEN` | required | Its bearer, as the backend has it. |
-| `METRICS_URL`, `METRICS_TOKEN` | required | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. The calendar runs its two jobs, it hears how every job went, and `POST /hardware` has this service measure what it takes. |
+| `METRICS_URL`, `METRICS_TOKEN` | required | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. The calendar runs its jobs, it hears how every job went, and `POST /hardware` has this service measure what it takes. |
 | `LEAGUES_IN_FLOWS` | `false` | `true`: `League` is served (see **The leagues**). |
 | `RESTATE_ADMIN_URL` | — | Restate's admin API (`http://${{restate.RAILWAY_PRIVATE_DOMAIN}}:9070`). Unset: no registration. |
 | `RESTATE_INGRESS_URL` | the admin API's host, port 8080 | Restate's ingress, where it asks for the timers to be restored. |
@@ -512,7 +512,7 @@ An operator who cancels a running `fire` in Restate's UI stops that object's onl
 shows `stopped: true` and no `due_at`, and the rows stay as they are in the backend. A cancel or any other
 command from the desk still works on it. Its timer comes back when `Timers/rows/restore` is called
 (`Timers/game-nights/restore` for a night, a morning, a job of the calendar or a league, `Timers/metrics/restore`
-for the metrics proxy's two), which the next deploy of this service does by itself, and so does the next turn of the day (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
+for the metrics proxy's jobs), which the next deploy of this service does by itself, and so does the next turn of the day (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
 
 Deploys: an invocation can outlive a deploy (the write retries for up to six hours), and Restate retries it
 at the same address, so it replays its journal on the new build. It has to come to the same steps there, in the same
@@ -526,6 +526,8 @@ the code has others. It doesn't see a condition or a return that changed: that i
 `LEAGUES_IN_FLOWS` decides which times of a list are sent on, so a `Timers/game-nights/fire` that the deploy flipping it
 stops in the few milliseconds between its answer and its sends no longer matches its journal either. Restate then shows
 it failing with RT0016 again and again: kill it there. The list is asked for again as this service starts.
+To go back to a build from before one of the metrics proxy's jobs, first kill its waiting `fire`, such as that of
+`Calendar/metrics-silence`: that build would ask the data platform for it, which refuses, again and again.
 
 The messages: what a command and a step take and answer, the outcomes, and the names and routes both
 services use are the backend's contract, and the data platform's for the game nights and the sources. Their own models are the

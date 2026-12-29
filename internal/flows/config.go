@@ -24,7 +24,7 @@ type Config struct {
 	Unsigned     bool
 	// DATA_PLATFORM_URL, FEATURES_SERVER_ENDPOINT and FEATURES_TOKEN, METRICS_URL and METRICS_TOKEN:
 	// the data platform's step routes, which take Token too, the pricing engine, and the metrics
-	// proxy (the repo moxie), whose two jobs the calendar runs and which hears how every job went.
+	// proxy (the repo moxie), whose jobs the calendar runs and which hears how every job went.
 	DataPlatformURL string
 	FeaturesURL     string
 	FeaturesToken   string
