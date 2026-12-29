@@ -366,7 +366,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 | `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy: its private URL, and its bearer. Without both, nothing is measured. |
 | `PORT` | `8084` | Railway injects it. |
 
-Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notifier`, the variables above, health check `/health`, no public domain. Give it 45 seconds to drain, so a deploy doesn't cut off a send. Tests: `go test ./internal/notify/` plays the push services and Resend itself. `NOTIFIER_TEST_DATABASE_URL`, a superuser on a throwaway Postgres, adds the queries, run as the user that `role.sql` makes.
+Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notifier`, the variables above, health check `/health`, no public domain. Give it 45 seconds to drain, so a deploy doesn't cut off a send. Tests: `go test ./internal/notify/` plays the push services and Resend itself. `NOTIFIER_TEST_DATABASE_URL` adds the queries, run as the user that `role.sql` makes: it names a database that the backend's `migrations/make_database.sh` made, with a superuser, on a throwaway Postgres.
 
 ## The watcher
 

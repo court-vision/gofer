@@ -1,0 +1,71 @@
+name: The notifier on the real tables
+
+# The notifier's queries, run as the database user it has in production, on the tables that the backend's migrations make.
+# The backend runs this too, for a pull request of its own that changes a migration.
+on:
+  pull_request:
+    paths: ["internal/notify/**", ".github/workflows/notifier-tables.yml", "go.mod"]
+  push:
+    branches: ["main"]
+    paths: ["internal/notify/**", ".github/workflows/notifier-tables.yml", "go.mod"]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  queries:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: cv
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -d cv" --health-interval 2s --health-timeout 5s --health-retries 15
+
+    env:
+      NOTIFIER_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cv
+
+    steps:
+      # Each of the two by its name: called by the backend, "this repo" is the backend
+      - uses: actions/checkout@v4
+        with:
+          repository: court-vision/gofer
+
+      # A change to both has a branch of the same name in each, and the backend's counts while its pull request is open. Called by
+      # the backend, it is that pull request's own.
+      - name: Which migrations
+        id: backend
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ref=main
+          if [ "$GITHUB_REPOSITORY" = court-vision/backend ]; then ref=
+          elif [ "$BRANCH" != main ]; then
+            open=$(gh api -X GET repos/court-vision/backend/pulls -f state=open -f head="court-vision:$BRANCH" --jq length)
+            if [ "$open" -gt 0 ]; then ref=$BRANCH; fi
+          fi
+          echo "The tables of the backend's ${ref:-own pull request}"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: court-vision/backend
+          ref: ${{ steps.backend.outputs.ref }}
+          path: backend
+          sparse-checkout: migrations
+
+      - name: The tables
+        run: backend/migrations/make_database.sh "$NOTIFIER_TEST_DATABASE_URL"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: The queries
+        run: go test -count=1 -v -run TestTheStoreAsItsOwnUser ./internal/notify/

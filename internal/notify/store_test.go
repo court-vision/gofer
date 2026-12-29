@@ -17,27 +17,18 @@ import (
 //go:embed role.sql
 var roleSQL string
 
-// The tables as the backend's migrations have them (0001, 0074, 0076), with what else
-// they hold that the service has no business with.
-const tables = `
-	CREATE SCHEMA usr;
-	CREATE TABLE usr.users (user_id serial PRIMARY KEY, email varchar(255) NOT NULL UNIQUE, clerk_user_id varchar(255));
-	CREATE TABLE usr.notification_preferences (id serial PRIMARY KEY, user_id integer NOT NULL UNIQUE REFERENCES usr.users,
-		email varchar(255), delivery varchar(8), channels jsonb, alert_minutes_before integer);
-	CREATE TABLE usr.notification_team_preferences (id serial PRIMARY KEY, user_id integer NOT NULL REFERENCES usr.users,
-		team_id integer NOT NULL, email varchar(255), channels jsonb, UNIQUE (user_id, team_id));
-	CREATE TABLE usr.push_subscriptions (id serial PRIMARY KEY, user_id integer NOT NULL REFERENCES usr.users,
-		endpoint text NOT NULL UNIQUE, p256dh text NOT NULL, auth text NOT NULL, label varchar(80),
-		created_at timestamp NOT NULL DEFAULT now(), last_sent_at timestamp, failures integer NOT NULL DEFAULT 0, last_error text);
-	CREATE TABLE usr.provider_connections (id serial PRIMARY KEY, secret text);
+// Two users and their devices.
+const twoUsers = `
 	INSERT INTO usr.users (email) VALUES ('wemby@example.com'), ('chet@example.com');
+	INSERT INTO usr.teams (user_id, team_identifier, league_info) SELECT 1, n::text, '{}' FROM generate_series(1, 8) n;
 	INSERT INTO usr.push_subscriptions (user_id, endpoint, p256dh, auth, failures) VALUES
 		(1, 'https://web.push.apple.com/a', 'key-a', 'auth-a', 4), (1, 'https://web.push.apple.com/b', 'key-b', 'auth-b', 1),
 		(1, 'https://web.push.apple.com/c', 'key-c', 'auth-c', 0), (2, 'https://web.push.apple.com/d', 'key-d', 'auth-d', 0);`
 
-// asNotifier is a database of the test's own with those tables, seen by its owner and
-// by the user that role.sql makes. NOTIFIER_TEST_DATABASE_URL is a superuser on a
-// throwaway server; without it the test is skipped.
+// asNotifier is a database of the test's own with those people, seen by its owner and by
+// the user that role.sql makes. It is a copy of the one at NOTIFIER_TEST_DATABASE_URL, a
+// superuser's on a throwaway server, whose tables the backend's migrations made (its
+// migrations/make_database.sh). Without that the test is skipped.
 func asNotifier(t *testing.T) (*pgx.Conn, *Store) {
 	t.Helper()
 	at := os.Getenv("NOTIFIER_TEST_DATABASE_URL")
@@ -64,7 +55,7 @@ func asNotifier(t *testing.T) (*pgx.Conn, *Store) {
 	}
 	server := connect(u)
 	name := fmt.Sprintf("notifier_test_%d", rand.Uint32())
-	run(server, "CREATE DATABASE "+name)
+	run(server, "CREATE DATABASE "+name+" TEMPLATE "+pgx.Identifier{strings.TrimPrefix(u.Path, "/")}.Sanitize())
 	own, role := *u, *u
 	own.Path, role.Path = "/"+name, "/"+name
 	role.User = url.UserPassword(name, "a-password")
@@ -75,7 +66,7 @@ func asNotifier(t *testing.T) (*pgx.Conn, *Store) {
 		run(server, "DROP ROLE IF EXISTS "+name)
 		_ = server.Close(ctx)
 	})
-	run(owner, tables)
+	run(owner, twoUsers)
 	// The user under a name of the test's own, since users are the whole server's
 	run(owner, strings.NewReplacer("ROLE notifier", "ROLE "+name, "TO notifier", "TO "+name, "CHANGE_ME", "a-password").Replace(roleSQL))
 	store, err := NewStore(role.String())
@@ -116,10 +107,11 @@ func TestTheStoreAsItsOwnUser(t *testing.T) {
 		t.Errorf("%+v", who.Devices)
 	}
 
-	run(`INSERT INTO usr.notification_preferences (user_id, email, delivery, channels)
-			VALUES (1, 'alerts@example.com', 'both', '{"late_scratch": "push", "auto_lineup": 3}');
-		INSERT INTO usr.notification_team_preferences (user_id, team_id, email, channels)
-			VALUES (1, 7, 'coach@example.com', '{"late_scratch": "off"}'), (2, 7, 'other@example.com', NULL), (1, 8, '', NULL)`)
+	run(`INSERT INTO usr.notification_preferences (user_id, email, delivery, channels, lineup_alerts_enabled, alert_minutes_before,
+			created_at, updated_at) VALUES (1, 'alerts@example.com', 'both', '{"late_scratch": "push", "auto_lineup": 3}', true, 60, now(), now());
+		INSERT INTO usr.notification_team_preferences (user_id, team_id, email, channels, created_at, updated_at)
+			VALUES (1, 7, 'coach@example.com', '{"late_scratch": "off"}', now(), now()), (2, 7, 'other@example.com', NULL, now(), now()),
+				(1, 8, '', NULL, now(), now())`)
 	who = find(1, &team)
 	if who.Address != "alerts@example.com" || who.TeamsOwn != "coach@example.com" || who.Delivery != "both" ||
 		who.way(KindLateScratch) != "off" || who.way(KindAutoLineup) != "both" {
@@ -163,7 +155,7 @@ func TestTheStoreAsItsOwnUser(t *testing.T) {
 		"UPDATE usr.notification_preferences SET delivery = 'push'",
 		"UPDATE usr.push_subscriptions SET endpoint = 'x'",
 		"INSERT INTO usr.push_subscriptions (user_id, endpoint, p256dh, auth) VALUES (1, 'x', 'x', 'x')",
-		"SELECT secret FROM usr.provider_connections",
+		"SELECT secret_ciphertext FROM usr.provider_connections",
 	} {
 		err := store.visit(ctx, func(ctx context.Context, conn *pgx.Conn) error {
 			_, err := conn.Exec(ctx, sql)
