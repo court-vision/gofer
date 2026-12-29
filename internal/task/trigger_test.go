@@ -20,10 +20,10 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// TestRunCorrelationID pins the contract that makes a run traceable across
-// services: each Run sends a fresh UUID as X-Correlation-ID, and the same id is
-// logged on the run's trigger_succeeded / trigger_failed line.
-func TestRunCorrelationID(t *testing.T) {
+// TestAskCorrelationID pins the contract that makes a call traceable across
+// services: each Ask sends a fresh UUID as X-Correlation-ID, and the same id is
+// logged on the call's trigger_succeeded / trigger_failed line.
+func TestAskCorrelationID(t *testing.T) {
 	var mu sync.Mutex
 	var headers []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -57,11 +57,11 @@ func TestRunCorrelationID(t *testing.T) {
 		Log:      log.With().Str("job", "pre-game").Logger(),
 	}
 
-	if err := tt.Run(context.Background()); err != nil {
-		t.Fatalf("first Run: unexpected error: %v", err)
+	if _, err := tt.Ask(context.Background(), nil); err != nil {
+		t.Fatalf("first call: unexpected error: %v", err)
 	}
-	if err := tt.Run(context.Background()); err == nil {
-		t.Fatalf("second Run: expected an error on 404")
+	if _, err := tt.Ask(context.Background(), nil); err == nil {
+		t.Fatalf("second call: expected an error on 404")
 	}
 
 	mu.Lock()
@@ -105,9 +105,9 @@ func TestRunCorrelationID(t *testing.T) {
 	}
 }
 
-// TestRunCheckStatus: with CheckStatus, a 200 whose body says status "error" (a
+// TestAskCheckStatus: with CheckStatus, a 200 whose body says status "error" (a
 // pipeline that ran and failed) is a failed run; without it, any 2xx succeeds.
-func TestRunCheckStatus(t *testing.T) {
+func TestAskCheckStatus(t *testing.T) {
 	bodies := []string{
 		`{"status":"error","message":"News Feed failed: ESPN timed out","data":null}`,
 		`{"status":"success","message":"stored 4","data":{}}`,
@@ -138,162 +138,48 @@ func TestRunCheckStatus(t *testing.T) {
 	tt := &TriggerTask{Client: pipeline.NewClient(cfg, log), Endpoint: "/v1/internal/pipelines/news", Log: log}
 
 	// Without the check, the failed pipeline's 200 reads as success
-	if err := tt.Run(context.Background()); err != nil {
+	if _, err := tt.Ask(context.Background(), nil); err != nil {
 		t.Fatalf("without CheckStatus: unexpected error: %v", err)
 	}
 	tt.CheckStatus = true
-	err := tt.Run(context.Background()) // body 2: success
+	_, err := tt.Ask(context.Background(), nil) // body 2: success
 	if err != nil {
 		t.Fatalf("status success: unexpected error: %v", err)
 	}
-	if err := tt.Run(context.Background()); err != nil { // body 3: not the envelope
+	if _, err := tt.Ask(context.Background(), nil); err != nil { // body 3: not the envelope
 		t.Fatalf("a body that isn't the envelope: unexpected error: %v", err)
 	}
-	err = tt.Run(context.Background()) // body 1 again: error
+	_, err = tt.Ask(context.Background(), nil) // body 1 again: error
 	if err == nil || !strings.Contains(err.Error(), "ESPN timed out") {
 		t.Fatalf("status error: want a failure naming the message, got %v", err)
 	}
 }
 
-// TestRunThen: Then gets each succeeded run's answer (the live-stats job hands
-// it to the live wire), and nothing from a failed run.
-func TestRunThen(t *testing.T) {
-	var mu sync.Mutex
-	n := 0
+// TestAskReturnsTheAnswer: a call's answer comes back when it succeeded, and nothing when it
+// failed. It is a POST with the caller's body unless it says otherwise.
+func TestAskReturnsTheAnswer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		n++
-		first := n == 1
-		mu.Unlock()
-		if !first {
+		body, _ := io.ReadAll(r.Body)
+		if string(body) == "fail" {
 			http.Error(w, "boom", http.StatusInternalServerError)
 			return
 		}
-		_, _ = w.Write([]byte(`{"status":"success","data":{"sheet":{"game_date":"2026-12-11"}}}`))
+		_, _ = io.WriteString(w, r.Method+" "+string(body))
 	}))
 	t.Cleanup(srv.Close)
 
 	log := zerolog.New(io.Discard)
-	cfg := &config.Config{
-		DataPlatformURL: srv.URL,
-		PipelineAuth:    "test-token",
-		MaxRetries:      0,
-		InitialBackoff:  time.Millisecond,
-		MaxBackoff:      time.Millisecond,
-		BackoffFactor:   1,
-		RequestTimeout:  time.Second,
-	}
-	var got []string
-	tt := &TriggerTask{
-		Client:   pipeline.NewClient(cfg, log),
-		Endpoint: "/v1/internal/pipelines/live-stats",
-		Log:      log,
-		Then:     func(answer string) { got = append(got, answer) },
-	}
-	if err := tt.Run(context.Background()); err != nil {
-		t.Fatalf("first run: %v", err)
-	}
-	if err := tt.Run(context.Background()); err == nil {
-		t.Fatal("second run: want the 500 to fail")
-	}
-	if len(got) != 1 || !strings.Contains(got[0], `"sheet":{"game_date":"2026-12-11"}`) {
-		t.Fatalf("Then got %q", got)
-	}
-}
-
-// TestAQuietAnswerRestsTheJob: after an answer that says no game is on, the
-// ticks before QuietEvery is up rest (the 5 s tick asks every 15 s), the tick
-// due at QuietEvery runs even a little early, and an answer that read box
-// scores, or a run that failed, ends the rest at once.
-func TestAQuietAnswerRestsTheJob(t *testing.T) {
-	var mu sync.Mutex
-	answers := []struct {
-		status int
-		body   string
-	}{
-		{http.StatusOK, `{"status":"success","message":"Games haven't started yet.","data":{"status":"skipped","quiet":true}}`},
-		{http.StatusOK, `{"status":"success","message":"ok","data":{"status":"success","quiet":false}}`},
-		{http.StatusOK, `{"status":"success","message":"All 5 games final and stored","data":{"status":"skipped","quiet":true}}`},
-		{http.StatusInternalServerError, `{"detail":"boom"}`},
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		a := answers[0]
-		answers = answers[1:]
-		mu.Unlock()
-		w.WriteHeader(a.status)
-		_, _ = io.WriteString(w, a.body)
-	}))
-	t.Cleanup(srv.Close)
-
-	log := zerolog.New(io.Discard)
-	cfg := &config.Config{
-		DataPlatformURL: srv.URL, PipelineAuth: "test-token", MaxRetries: 0,
-		InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BackoffFactor: 1,
-		RequestTimeout: time.Second,
-	}
-	tt := &TriggerTask{
-		Client:     pipeline.NewClient(cfg, log),
-		Endpoint:   "/v1/internal/pipelines/live-stats",
-		Log:        log,
-		Quiet:      pipeline.Quiet,
-		QuietEvery: 15 * time.Second,
-	}
-	if tt.Resting(time.Now()) {
-		t.Fatal("a job that has not run yet rests")
-	}
-
-	started := time.Now()
-	if err := tt.Run(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	for _, after := range []time.Duration{5 * time.Second, 10 * time.Second, 13 * time.Second} {
-		if !tt.Resting(started.Add(after)) {
-			t.Errorf("%v after a quiet answer: not resting, want the tick passed over", after)
-		}
-	}
-	for _, after := range []time.Duration{14*time.Second + 990*time.Millisecond, 15 * time.Second, 20 * time.Second} {
-		if tt.Resting(started.Add(after)) {
-			t.Errorf("%v after a quiet answer: resting, want the tick run", after)
-		}
-	}
-
-	if err := tt.Run(context.Background()); err != nil { // a run that read box scores
-		t.Fatal(err)
-	}
-	if tt.Resting(time.Now().Add(5 * time.Second)) {
-		t.Error("after an answer that read box scores the job rests, want every tick")
-	}
-
-	if err := tt.Run(context.Background()); err != nil { // quiet again
-		t.Fatal(err)
-	}
-	if !tt.Resting(time.Now().Add(5 * time.Second)) {
-		t.Fatal("a second quiet answer did not rest the job")
-	}
-	if err := tt.Run(context.Background()); err == nil { // a failed run
-		t.Fatal("a 500 succeeded")
-	}
-	if tt.Resting(time.Now().Add(5 * time.Second)) {
-		t.Error("after a failed run the job rests, want the next tick to ask again")
-	}
-}
-
-// TestNoQuietReaderNeverRests: a job without Quiet runs on every tick, whatever
-// its answers say.
-func TestNoQuietReaderNeverRests(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, `{"status":"success","message":"x","data":{"quiet":true}}`)
-	}))
-	t.Cleanup(srv.Close)
-	log := zerolog.New(io.Discard)
-	cfg := &config.Config{DataPlatformURL: srv.URL, PipelineAuth: "t", RequestTimeout: time.Second,
+	cfg := &config.Config{DataPlatformURL: srv.URL, PipelineAuth: "test-token", RequestTimeout: time.Second,
 		InitialBackoff: time.Millisecond, MaxBackoff: time.Millisecond, BackoffFactor: 1}
-	tt := &TriggerTask{Client: pipeline.NewClient(cfg, log), Endpoint: "/v1/internal/pipelines/pre-game", Log: log}
-	if err := tt.Run(context.Background()); err != nil {
-		t.Fatal(err)
+	tt := &TriggerTask{Client: pipeline.NewClient(cfg, log), Endpoint: "/v1/internal/live-games/nba", Log: log}
+	if got, err := tt.Ask(context.Background(), []byte("body")); err != nil || got != "POST body" {
+		t.Errorf("answered %q, %v", got, err)
 	}
-	if tt.Resting(time.Now().Add(time.Second)) {
-		t.Error("a job with no Quiet reader rests")
+	if got, err := tt.Ask(context.Background(), []byte("fail")); err == nil || got != "" {
+		t.Errorf("a call that failed answered %q, %v", got, err)
+	}
+	tt.Method = http.MethodGet
+	if got, err := tt.Ask(context.Background(), nil); err != nil || got != "GET " {
+		t.Errorf("answered %q, %v", got, err)
 	}
 }

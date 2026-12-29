@@ -37,7 +37,7 @@ func newTestClient(baseURL string, transport http.RoundTripper) *Client {
 	return client
 }
 
-func TestPostEndpointSuccess200(t *testing.T) {
+func TestCallSuccess200(t *testing.T) {
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -47,7 +47,7 @@ func TestPostEndpointSuccess200(t *testing.T) {
 	})
 
 	client := newTestClient("http://example.test", transport)
-	result := client.PostEndpoint(context.Background(), "/test", "", nil)
+	result := client.Call(context.Background(), http.MethodPost, "/test", "", nil)
 
 	if !result.Success {
 		t.Fatalf("expected success true, got false with error: %v", result.Error)
@@ -63,7 +63,7 @@ func TestPostEndpointSuccess200(t *testing.T) {
 	}
 }
 
-func TestPostEndpointFailure500(t *testing.T) {
+func TestCallFailure500(t *testing.T) {
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusInternalServerError,
@@ -73,7 +73,7 @@ func TestPostEndpointFailure500(t *testing.T) {
 	})
 
 	client := newTestClient("http://example.test", transport)
-	result := client.PostEndpoint(context.Background(), "/test", "", nil)
+	result := client.Call(context.Background(), http.MethodPost, "/test", "", nil)
 
 	if result.Success {
 		t.Fatalf("expected success false, got true")
@@ -89,7 +89,7 @@ func TestPostEndpointFailure500(t *testing.T) {
 	}
 }
 
-func TestPostEndpointFailure404(t *testing.T) {
+func TestCallFailure404(t *testing.T) {
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusNotFound,
@@ -99,7 +99,7 @@ func TestPostEndpointFailure404(t *testing.T) {
 	})
 
 	client := newTestClient("http://example.test", transport)
-	result := client.PostEndpoint(context.Background(), "/test", "", nil)
+	result := client.Call(context.Background(), http.MethodPost, "/test", "", nil)
 
 	if result.Success {
 		t.Fatalf("expected success false, got true")
@@ -115,7 +115,7 @@ func TestPostEndpointFailure404(t *testing.T) {
 	}
 }
 
-func TestPostEndpointCorrelationHeader(t *testing.T) {
+func TestCallCorrelationHeader(t *testing.T) {
 	var got []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		got = append(got, req.Header.Get(CorrelationHeader))
@@ -127,8 +127,8 @@ func TestPostEndpointCorrelationHeader(t *testing.T) {
 	})
 
 	client := newTestClient("http://example.test", transport)
-	client.PostEndpoint(context.Background(), "/test", "cid-123", nil)
-	client.PostEndpoint(context.Background(), "/test", "", nil)
+	client.Call(context.Background(), http.MethodPost, "/test", "cid-123", nil)
+	client.Call(context.Background(), http.MethodPost, "/test", "", nil)
 
 	if len(got) != 2 {
 		t.Fatalf("expected 2 requests, got %d", len(got))
@@ -153,24 +153,6 @@ func TestNewPrices(t *testing.T) {
 	for body, want := range cases {
 		if got := NewPrices(body); got != want {
 			t.Errorf("NewPrices(%q) = %v, want %v", body, got, want)
-		}
-	}
-}
-
-// TestQuiet: only a live-stats answer whose data says quiet is; a run that
-// read box scores, another envelope, or a body that isn't JSON is not.
-func TestQuiet(t *testing.T) {
-	cases := map[string]bool{
-		`{"status":"success","message":"Games haven't started yet.","data":{"status":"skipped","quiet":true}}`: true,
-		`{"status":"success","message":"ok","data":{"status":"success","quiet":false,"sheet":{}}}`:             false,
-		`{"status":"success","message":"ok","data":{"status":"skipped"}}`:                                      false,
-		`{"status":"success","quiet":true}`:                                                                    false,
-		`not json`:                                                                                             false,
-		``:                                                                                                     false,
-	}
-	for body, want := range cases {
-		if got := Quiet(body); got != want {
-			t.Errorf("Quiet(%q) = %v, want %v", body, got, want)
 		}
 	}
 }

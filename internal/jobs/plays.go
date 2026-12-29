@@ -18,14 +18,15 @@ import (
 // night on a bad connection still answers in time.
 const livePlaysTimeout = 20 * time.Second
 
-// PlaysReader reads the plays of the games a live-stats answer says are due
+// PlaysReader reads the plays of the games a live read's answer says are due
 // (data.plays_due). The plays are an outside source like the box scores, so
 // they are read on the same beat; but beside it, not in it: a slow read of the
 // plays holds up no stat line. One call runs at a time. Asks that come while
 // one runs replace each other, since the newest names every game still due.
 type PlaysReader struct {
-	call *task.TriggerTask
-	next chan []byte // holds the newest ask not yet made
+	call    *task.TriggerTask
+	changed func(answer string)
+	next    chan []byte // holds the newest ask not yet made
 }
 
 // NewPlaysReader makes a reader that calls the data-platform through client.
@@ -39,9 +40,9 @@ func NewPlaysReader(client *pipeline.Client, rep *reporter.Reporter, changed fun
 			Log:         log.With().Str("job", "live-plays").Logger(),
 			Reporter:    rep,
 			CheckStatus: true, // it answers 200 with status "error" when no file could be read
-			Then:        changed,
 		},
-		next: make(chan []byte, 1),
+		changed: changed,
+		next:    make(chan []byte, 1),
 	}
 }
 
@@ -79,5 +80,7 @@ func (p *PlaysReader) Run(ctx context.Context) {
 func (p *PlaysReader) read(ctx context.Context, ask []byte) {
 	ctx, cancel := context.WithTimeout(ctx, livePlaysTimeout)
 	defer cancel()
-	_ = p.call.RunWith(ctx, ask) // logged and reported by the run; the next beat asks again
+	if answer, err := p.call.Ask(ctx, ask); err == nil { // else logged and reported by the call, and the next beat asks again
+		p.changed(answer)
+	}
 }

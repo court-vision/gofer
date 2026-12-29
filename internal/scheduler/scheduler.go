@@ -24,9 +24,8 @@ type JobDef struct {
 	Singleton   bool          // if true, a new run is dropped if the previous is still running
 	Timeout     time.Duration // 0 = no timeout; cancels the job's context when exceeded
 	// Rest, when set, is asked at each tick: true passes the tick over, so it is
-	// neither run, nor counted in the job's status, nor logged. The live-stats job
-	// rests while the data-platform answers that no game is on
-	// (task.TriggerTask.Resting), so its short tick is short only while games are.
+	// neither run, nor counted in the job's status, nor logged. The live games' jobs
+	// tick every five seconds all year, and rest whenever no game is to be read (jobs.Live).
 	Rest func(now time.Time) bool
 	// Aside marks a job that can end well while none of the clock's real work gets
 	// done, so its runs say nothing in LastDone.
