@@ -70,3 +70,36 @@ func TestLoadSourcesInFlows(t *testing.T) {
 		}
 	}
 }
+
+// The metrics proxy's address and token go together, and the clock can ask no service what it
+// takes without the token.
+func TestLoadHardwareServices(t *testing.T) {
+	t.Setenv("DATA_PLATFORM_URL", "http://data.test")
+	t.Setenv("PIPELINE_API_TOKEN", "test-token")
+	const proxy, list = "http://moxie.railway.internal:8085", "api=http://api.railway.internal:8000/hardware\npostgres=http://dp.railway.internal/hardware/database"
+	for _, c := range []struct {
+		url, token, services string
+		want                 int
+		ok                   bool
+	}{
+		{"", "", "", 0, true},
+		{proxy, "secret", "", 0, true},
+		{proxy, "secret", list, 2, true},
+		{proxy, "secret", "api=api.railway.internal:8000", 0, false},
+		{proxy, "secret", list + " api=http://another", 0, false},
+		{proxy, "", "", 0, false},
+		{"", "secret", "", 0, false},
+		{"", "", list, 0, false},
+	} {
+		t.Setenv("METRICS_URL", c.url)
+		t.Setenv("METRICS_TOKEN", c.token)
+		t.Setenv("HARDWARE_SERVICES", c.services)
+		cfg, err := Load()
+		if (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
+		if err == nil && len(cfg.HardwareServices) != c.want {
+			t.Errorf("%+v: %+v", c, cfg.HardwareServices)
+		}
+	}
+}

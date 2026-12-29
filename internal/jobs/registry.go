@@ -25,8 +25,9 @@ import (
 //
 // A call should be one that has work (James, 2026-12-13: "there should be no
 // concept of a no-op event"). Clocks are for outside sources only (the NBA,
-// ESPN, the news feeds), which can't tell us when they change, and for the day
-// turning; everything else is an event, recorded only when a job has something
+// ESPN, the news feeds), which can't tell us when they change, for the day
+// turning, and for what our services take of their machines (Hardware, which
+// cmd/clock adds to these); everything else is an event, recorded only when a job has something
 // to do with it, or a due time the endpoint itself set for its next look. An
 // endpoint still checks what it is asked (a window, a game, a lock) and answers
 // 200 with nothing done when the moment has passed, but that is the exception

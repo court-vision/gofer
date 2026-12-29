@@ -2,17 +2,15 @@ package watch
 
 import (
 	"errors"
-	"fmt"
 	"net/url"
 	"strings"
+
+	"gofer/internal/addresses"
 )
 
 // Service is one thing to watch: its name in the messages, and the address that
 // answers 2xx while it is up.
-type Service struct {
-	Name string
-	URL  string
-}
+type Service = addresses.Service
 
 // Config is the watcher's settings (cmd/watcher).
 type Config struct {
@@ -53,18 +51,9 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	if u, err := url.Parse(c.Webhook); err != nil || u.Scheme != "https" || u.Host == "" {
 		return c, errors.New("ALERT_WEBHOOK_URL has to be a webhook's https:// address")
 	}
-	seen := map[string]bool{}
-	for _, part := range strings.Fields(getenv("WATCH_SERVICES")) {
-		name, address, _ := strings.Cut(part, "=")
-		u, err := url.Parse(address)
-		if name == "" || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-			return c, fmt.Errorf("WATCH_SERVICES has %q, which is not name=http(s)://address", part)
-		}
-		if seen[name] {
-			return c, fmt.Errorf("WATCH_SERVICES has %q twice", name)
-		}
-		seen[name] = true
-		c.Services = append(c.Services, Service{Name: name, URL: address})
+	var err error
+	if c.Services, err = addresses.Read("WATCH_SERVICES", getenv("WATCH_SERVICES")); err != nil {
+		return c, err
 	}
 	if len(c.Services) == 0 {
 		return c, errors.New("WATCH_SERVICES names nothing to watch")

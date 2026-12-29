@@ -341,6 +341,19 @@ func TestHealthAndStatus(t *testing.T) {
 	}
 }
 
+// The clock asks for a reading with the metrics proxy's token, which nobody has here.
+func TestHardwareTakesTheMetricsToken(t *testing.T) {
+	w := newWire(t, nil)
+	resp, err := http.Post(w.srv.URL+"/hardware", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("%d", resp.StatusCode)
+	}
+}
+
 func TestClientAddr(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/v1/live/stream", nil)
 	r.RemoteAddr = "10.0.0.9:5555"
