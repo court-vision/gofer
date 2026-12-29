@@ -60,6 +60,7 @@ Engine.keepPrices
   restate.Run(restate.WithName("night_prices"))
 
 Facts.Take
+  restate.Run(restate.WithName("at"))
   restate.Run(restate.WithName("take"))
   for
     restate.ObjectSend(backend.TeamObject, strconv.Itoa(int(team.TeamID)), hearHandler).Send(team.Heard)

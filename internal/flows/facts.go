@@ -44,7 +44,11 @@ func (f Facts) Definition() restate.ServiceDefinition {
 
 // Take asks whose teams it is about, and tells them.
 func (f Facts) Take(ctx restate.Context, came backend.CameIn) (restate.Void, error) {
-	start := time.Now()
+	// Kept, so that a run given up on after a deploy in between is still reported from when it was first asked
+	start, err := restate.Run(ctx, func(restate.RunContext) (time.Time, error) { return time.Now(), nil }, restate.WithName("at"))
+	if err != nil {
+		return restate.Void{}, err
+	}
 	answer, err := restate.Run(ctx, func(rc restate.RunContext) (backend.FactsAnswer, error) {
 		return f.Backend.TakeFacts(rc, came)
 	}, restate.WithInitialRetryInterval(time.Second), restate.WithRetryIntervalFactor(2),
