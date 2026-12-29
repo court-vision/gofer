@@ -21,18 +21,15 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func newTestClient(baseURL string, transport http.RoundTripper) *Client {
 	cfg := &config.Config{
-		DataPlatformURL:     baseURL,
-		PipelineAuth:        "test-token",
-		MaxRetries:          0,
-		InitialBackoff:      time.Millisecond,
-		MaxBackoff:          time.Millisecond,
-		BackoffFactor:       1,
-		RequestTimeout:      time.Second,
-		PollInitialInterval: time.Millisecond,
-		PollMaxInterval:     time.Millisecond,
-		PollMaxWaitTime:     time.Second,
-		LogLevel:            "info",
-		LogJSON:             true,
+		DataPlatformURL: baseURL,
+		PipelineAuth:    "test-token",
+		MaxRetries:      0,
+		InitialBackoff:  time.Millisecond,
+		MaxBackoff:      time.Millisecond,
+		BackoffFactor:   1,
+		RequestTimeout:  time.Second,
+		LogLevel:        "info",
+		LogJSON:         true,
 	}
 
 	client := NewClient(cfg, zerolog.New(io.Discard))
@@ -40,7 +37,7 @@ func newTestClient(baseURL string, transport http.RoundTripper) *Client {
 	return client
 }
 
-func TestTriggerEndpointSuccess200(t *testing.T) {
+func TestPostEndpointSuccess200(t *testing.T) {
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusOK,
@@ -50,7 +47,7 @@ func TestTriggerEndpointSuccess200(t *testing.T) {
 	})
 
 	client := newTestClient("http://example.test", transport)
-	result := client.TriggerEndpoint(context.Background(), "/test", "")
+	result := client.PostEndpoint(context.Background(), "/test", "", nil)
 
 	if !result.Success {
 		t.Fatalf("expected success true, got false with error: %v", result.Error)
@@ -66,7 +63,7 @@ func TestTriggerEndpointSuccess200(t *testing.T) {
 	}
 }
 
-func TestTriggerEndpointFailure500(t *testing.T) {
+func TestPostEndpointFailure500(t *testing.T) {
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusInternalServerError,
@@ -76,7 +73,7 @@ func TestTriggerEndpointFailure500(t *testing.T) {
 	})
 
 	client := newTestClient("http://example.test", transport)
-	result := client.TriggerEndpoint(context.Background(), "/test", "")
+	result := client.PostEndpoint(context.Background(), "/test", "", nil)
 
 	if result.Success {
 		t.Fatalf("expected success false, got true")
@@ -92,7 +89,7 @@ func TestTriggerEndpointFailure500(t *testing.T) {
 	}
 }
 
-func TestTriggerEndpointFailure404(t *testing.T) {
+func TestPostEndpointFailure404(t *testing.T) {
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
 			StatusCode: http.StatusNotFound,
@@ -102,7 +99,7 @@ func TestTriggerEndpointFailure404(t *testing.T) {
 	})
 
 	client := newTestClient("http://example.test", transport)
-	result := client.TriggerEndpoint(context.Background(), "/test", "")
+	result := client.PostEndpoint(context.Background(), "/test", "", nil)
 
 	if result.Success {
 		t.Fatalf("expected success false, got true")
@@ -118,7 +115,7 @@ func TestTriggerEndpointFailure404(t *testing.T) {
 	}
 }
 
-func TestTriggerEndpointCorrelationHeader(t *testing.T) {
+func TestPostEndpointCorrelationHeader(t *testing.T) {
 	var got []string
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		got = append(got, req.Header.Get(CorrelationHeader))
@@ -130,8 +127,8 @@ func TestTriggerEndpointCorrelationHeader(t *testing.T) {
 	})
 
 	client := newTestClient("http://example.test", transport)
-	client.TriggerEndpoint(context.Background(), "/test", "cid-123")
-	client.TriggerEndpoint(context.Background(), "/test", "")
+	client.PostEndpoint(context.Background(), "/test", "cid-123", nil)
+	client.PostEndpoint(context.Background(), "/test", "", nil)
 
 	if len(got) != 2 {
 		t.Fatalf("expected 2 requests, got %d", len(got))
@@ -144,8 +141,6 @@ func TestTriggerEndpointCorrelationHeader(t *testing.T) {
 	}
 }
 
-// TestQuiet: only a live-stats answer whose data says quiet is; a run that
-// read box scores, another envelope, or a body that isn't JSON is not.
 func TestNewPrices(t *testing.T) {
 	cases := map[string]bool{
 		`{"new_prices":true,"refreshed":{"outcome":"rerun","players":3,"teams":[],"as_of":"2026-12-22"},"state":{"version":9,"as_of":"2026-12-22","built_at":"2026-12-22T19:30:05.123456"},"events":0,"ms":812.4}`: true,
@@ -162,22 +157,8 @@ func TestNewPrices(t *testing.T) {
 	}
 }
 
-func TestRestUntil(t *testing.T) {
-	at := time.Date(2026, time.December, 22, 8, 0, 0, 0, time.UTC)
-	cases := map[string]time.Time{
-		`{"status":"success","data":{"kept":0,"rest_until":"2026-12-22T08:00:00Z"}}`: at,
-		`{"status":"success","data":{"kept":4,"rest_until":null}}`:                   {},
-		`{"status":"success","data":{"kept":4,"rest_until":"tomorrow"}}`:             {},
-		`{}`:       {},
-		`not json`: {},
-	}
-	for body, want := range cases {
-		if got := RestUntil(body); !got.Equal(want) {
-			t.Errorf("RestUntil(%q) = %v, want %v", body, got, want)
-		}
-	}
-}
-
+// TestQuiet: only a live-stats answer whose data says quiet is; a run that
+// read box scores, another envelope, or a body that isn't JSON is not.
 func TestQuiet(t *testing.T) {
 	cases := map[string]bool{
 		`{"status":"success","message":"Games haven't started yet.","data":{"status":"skipped","quiet":true}}`: true,

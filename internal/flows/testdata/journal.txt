@@ -2,7 +2,7 @@ Account.Save
   checkCommand(a.Backend.Token, backend.AccountObject, backend.AccountSaveCommand)
   restate.Run(restate.WithName("save"))
   for
-    Serving.time(string(due.Object), due.Key, due.DueAt)
+    giveTime(string(due.Object), due.Key, due.DueAt)
 
 Ask.Cancel
   checkCommand(a.Backend.Token, backend.AskObject, backend.AskCancelCommand)
@@ -27,7 +27,7 @@ Ask.run
 
 Calendar.Fire
   case
-    Calendar.stillServed()
+    restate.Run(restate.WithName("served"))
   looker.run()
   for
     restate.ObjectSend(TimersObject, list, restoreHandler).Send(restate.Void{})
@@ -35,11 +35,6 @@ Calendar.Fire
 Calendar.Look
   checkCommand(c.Backend.Token, backend.CalendarObject, backend.CalendarLookCommand)
   timer.told(why)
-
-Calendar.stillServed
-  restate.Run(restate.WithName("served"))
-  timer.took()
-  restate.ClearAll()
 
 Checkin.Run
   checkCommand(c.Backend.Token, backend.CheckinObject, backend.CheckinRunCommand)
@@ -158,20 +153,6 @@ Pickup.Schedule
   if
     timer.arm(answer.DueAt)
 
-Serving.follow
-  if
-    poke(object + " " + restate.Key(ctx) + ": " + answer.Did)
-  for
-    Serving.time(string(due.Object), due.Key, due.DueAt)
-  for
-    restate.ObjectSend(LateScratchObject, key, changedHandler).Send(scratched(change))
-  for
-    restate.ObjectSend(backend.TeamObject, strconv.Itoa(int(heard.TeamID)), hearHandler).Send(heardOf(heard))
-
-Serving.time
-  case
-    sendTime(object, key, at)
-
 Source.Tick
   checkCommand(s.DataPlatform.Token, dataplatform.SourceObject, dataplatform.SourceTickCommand)
   timer.hold(beat.At)
@@ -221,7 +202,7 @@ Timers.Restore
 Timers.gameNights
   once("timers", t.DataPlatform.ReadTimers)
   for
-    Serving.time(string(due.Object), due.Key, due.DueAt)
+    giveTime(string(due.Object), due.Key, due.DueAt)
 
 Timers.in
   restate.Run(restate.WithName("at"))
@@ -231,12 +212,12 @@ Timers.metricsJobs
   once("timers", t.Metrics.ReadTimers)
   for
     case
-      Serving.time(backend.CalendarObject, job, due.DueAt)
+      giveTime(backend.CalendarObject, job, due.DueAt)
 
 Timers.rows
   once("timers", t.Backend.ReadTimers)
   for
-    Serving.time(string(due.Object), due.Key, due.DueAt)
+    giveTime(string(due.Object), due.Key, due.DueAt)
 
 command
   restate.Run(restate.WithName(step))
@@ -247,13 +228,26 @@ command
   restate.Clear(stoppedKey)
   timer.arm(next(answer))
 
+follow
+  if
+    poke(object + " " + restate.Key(ctx) + ": " + answer.Did)
+  for
+    giveTime(string(due.Object), due.Key, due.DueAt)
+  for
+    restate.ObjectSend(LateScratchObject, key, changedHandler).Send(scratched(change))
+  for
+    restate.ObjectSend(backend.TeamObject, strconv.Itoa(int(heard.TeamID)), hearHandler).Send(heardOf(heard))
+
+giveTime
+  sendTime(object, key, at)
+
 looker.fire
   looker.run()
 
 looker.look
   restate.Get(dueKey)
   once("look")
-  Serving.follow(l.timer.object, answer)
+  follow(l.timer.object, answer)
 
 looker.now
   if

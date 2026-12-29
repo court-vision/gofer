@@ -33,8 +33,8 @@ type RunReport struct {
 	ResponseSnippet *string   `json:"response_snippet,omitempty"`
 
 	// FromClock: the run was a clock tick (or a run by hand), or the read of a source
-	// that a clock's beat set off in the flows, not events. Only these count for
-	// LastDone. Not sent.
+	// that a clock's beat set off in the flows, not one a timer of the flows set off.
+	// Only these count for LastDone. Not sent.
 	FromClock bool `json:"-"`
 }
 
@@ -63,9 +63,9 @@ func New(baseURL, token string, log zerolog.Logger) *Reporter {
 
 // LastDone is when a clock run's success last reached the data-platform (zero: not
 // yet). A service whose reports stopped says so on GET /working (internal/working), which the
-// watcher asks: it is hung, its clocks stopped, or the data-platform can't take its
-// reports, which is where the alerts about jobs come from. Event runs don't count, so
-// they can't cover for clocks that have stopped.
+// watcher asks: it is hung, no clock's beat reaches it, or the data-platform can't take its
+// reports, which is where the alerts about jobs come from. A run that a timer of the flows
+// set off doesn't count, so it can't cover for clocks that have stopped.
 func (r *Reporter) LastDone() time.Time {
 	if at := r.done.Load(); at != 0 {
 		return time.Unix(0, at)
@@ -74,8 +74,8 @@ func (r *Reporter) LastDone() time.Time {
 }
 
 // Report sends a job run report asynchronously. It never blocks the caller.
-// fromClock says the run was a clock's (RunReport.FromClock) rather than events:
-// only those count for LastDone.
+// fromClock says the run was a clock's (RunReport.FromClock): only those count for
+// LastDone.
 func (r *Reporter) Report(jobName string, triggeredAt time.Time, completedAt time.Time,
 	durationMs int64, result string, httpStatus *int, attempts int,
 	errMsg *string, responseBody string, fromClock bool,
