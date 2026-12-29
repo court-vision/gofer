@@ -67,7 +67,7 @@ func main() {
 	// clock's to call, with the metrics proxy's token.
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /working", working.Handler(services.LastRead))
-	mux.HandleFunc("POST /hardware", metrics.ServeHardware)
+	mux.HandleFunc("POST /hardware", metrics.ServeHardware())
 	mux.Handle("/", handler)
 	srv := flows.HTTPServer("[::]:"+cfg.Port, mux)
 

@@ -4,7 +4,7 @@ go 1.25.0
 
 require (
 	github.com/SherClockHolmes/webpush-go v1.4.0
-	github.com/court-vision/moxie/clients/go v0.0.0-20261229020117-176ed0d66abd
+	github.com/court-vision/moxie/clients/go v0.0.0-20261229020615-5c9439a5c02d
 	github.com/court-vision/typestry/go v0.0.0-20261228132029-99430592c48a
 	github.com/danielgtaylor/huma/v2 v2.39.1
 	github.com/go-co-op/gocron/v2 v2.19.1

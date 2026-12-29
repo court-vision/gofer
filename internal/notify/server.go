@@ -34,7 +34,7 @@ func NewHandler(token, publicKey string, send sendFunc, ready func(context.Conte
 		}
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
 	})
-	mux.HandleFunc("POST /hardware", metrics.ServeHardware)
+	mux.HandleFunc("POST /hardware", metrics.ServeHardware())
 	newAPI(mux, token, publicKey, func(ctx context.Context, n Notification) (Sent, error) {
 		// A caller that hangs up doesn't stop what has begun, so its next ask is told how
 		// it went.
