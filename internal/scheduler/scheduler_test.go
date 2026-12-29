@@ -249,12 +249,18 @@ func TestARestingTickIsPassedOver(t *testing.T) {
 	}
 }
 
-// LastDone is a clock run that ended well: not one that failed, and not an event run,
+// LastDone is a clock run that ended well: not one that failed, not one of a job that is
+// aside (what the services take can be asked while no real work gets done), and not an event run,
 // which would cover for clocks that have stopped.
 func TestLastDoneIsAClockRunThatEndedWell(t *testing.T) {
 	s := New(zerolog.Nop())
 	s.finish("availability", TriggerClock, time.Now(), errors.New("refused"))
 	s.finish("availability", TriggerEvent, time.Now(), nil)
+	aside := JobDef{Name: "hardware", Schedule: "*/5 * * * *", Aside: true, Task: &recordTask{}}
+	if err := s.Register(aside); err != nil {
+		t.Fatal(err)
+	}
+	s.finish("hardware", TriggerClock, time.Now(), nil)
 	if at := s.LastDone(); !at.IsZero() {
 		t.Fatalf("LastDone = %s, want never", at)
 	}

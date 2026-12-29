@@ -73,6 +73,9 @@ func TestEveryServiceIsAskedWhatItTakes(t *testing.T) {
 
 func TestTheHardwareClock(t *testing.T) {
 	job := Hardware(nil, "secret", zerolog.New(io.Discard))
+	if !job.Aside {
+		t.Error("it would tell the watcher that the clock's real work gets done")
+	}
 	if err := job.Task.Run(t.Context()); err != nil { // the clock's own
 		t.Error(err)
 	}

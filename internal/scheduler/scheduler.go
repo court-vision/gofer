@@ -39,6 +39,9 @@ type JobDef struct {
 	// (task.TriggerTask.Resting), so its short tick is short only while games
 	// are. Event runs never rest.
 	Rest func(now time.Time) bool
+	// Aside marks a job that can end well while none of the clock's real work gets
+	// done, so its runs say nothing in LastDone.
+	Aside bool
 }
 
 // RecentRun captures basic outcome data for a single job execution.
@@ -278,10 +281,11 @@ func (s *Scheduler) finish(jobName, trigger string, startTime time.Time, err err
 	if err != nil {
 		result = "failure"
 	}
-	if trigger == TriggerClock && err == nil {
+	st, ok := s.states[jobName]
+	if trigger == TriggerClock && err == nil && !(ok && st.def.Aside) {
 		s.done = now
 	}
-	if st, ok := s.states[jobName]; ok {
+	if ok {
 		st.lastResult = result
 		st.lastRun = &now
 		st.lastError = ""
@@ -428,7 +432,7 @@ func (s *Scheduler) Statuses() []JobStatus {
 }
 
 // LastDone is when a clock run last ended well (zero: not yet). Event runs don't count:
-// they can't cover for clocks that have stopped.
+// they can't cover for clocks that have stopped. Nor do those of a job that is Aside.
 func (s *Scheduler) LastDone() time.Time {
 	s.mu.RLock()
 	defer s.mu.RUnlock()

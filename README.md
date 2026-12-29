@@ -247,7 +247,7 @@ Railway health check. Always `200` while the process is running — the schedule
 
 ### `GET /working`
 
-What the watcher asks (see **Alerting**): `200 ok` while clock runs end well, `503 nothing got done for 11 minutes` once none has for ten.
+What the watcher asks (see **Alerting**): `200 ok` while clock runs end well, `503 nothing got done for 11 minutes` once none has for ten. Those of `hardware` don't count: it ends well as long as the services answer, whatever becomes of the clock's real work.
 
 ### `GET /status`
 
