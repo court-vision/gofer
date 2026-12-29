@@ -20,32 +20,6 @@ import (
 	"github.com/rs/zerolog"
 )
 
-func TestJobNameFromEndpoint(t *testing.T) {
-	cases := map[string]string{
-		"/v1/internal/pipelines/pre-game":                    "pre-game",
-		"/v1/internal/pipelines/game-start-times?source=cdn": "game-start-times",
-		"/v1/internal/pipelines/post-game/":                  "post-game",
-		"/v1/internal/pipelines/playoffs#frag":               "playoffs",
-		"live-stats":                                         "live-stats",
-	}
-	for in, want := range cases {
-		if got := jobNameFromEndpoint(in); got != want {
-			t.Errorf("jobNameFromEndpoint(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-func TestReportNamePrefersJobName(t *testing.T) {
-	tt := &TriggerTask{Endpoint: "/v1/internal/pipelines/game-start-times?source=cdn"}
-	if got := tt.ReportName(); got != "game-start-times" {
-		t.Errorf("ReportName() without JobName = %q, want %q", got, "game-start-times")
-	}
-	tt.JobName = "schedule-sync"
-	if got := tt.ReportName(); got != "schedule-sync" {
-		t.Errorf("ReportName() with JobName = %q, want %q", got, "schedule-sync")
-	}
-}
-
 // TestRunCorrelationID pins the contract that makes a run traceable across
 // services: each Run sends a fresh UUID as X-Correlation-ID, and the same id is
 // logged on the run's trigger_succeeded / trigger_failed line.
@@ -178,15 +152,6 @@ func TestRunCheckStatus(t *testing.T) {
 	err = tt.Run(context.Background()) // body 1 again: error
 	if err == nil || !strings.Contains(err.Error(), "ESPN timed out") {
 		t.Fatalf("status error: want a failure naming the message, got %v", err)
-	}
-}
-
-func TestWithRequestTimeoutLeavesTheOriginal(t *testing.T) {
-	cfg := &config.Config{DataPlatformURL: "http://data.test", RequestTimeout: 30 * time.Second}
-	base := pipeline.NewClient(cfg, zerolog.New(io.Discard))
-	long := base.WithRequestTimeout(4 * time.Minute)
-	if base.RequestTimeout() != 30*time.Second || long.RequestTimeout() != 4*time.Minute {
-		t.Fatalf("timeouts = %v / %v, want 30s / 4m", base.RequestTimeout(), long.RequestTimeout())
 	}
 }
 

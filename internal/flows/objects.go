@@ -1,6 +1,7 @@
 package flows
 
 import (
+	"maps"
 	"strings"
 	"time"
 
@@ -21,112 +22,81 @@ var persistent = restate.WithInvocationRetryPolicy(
 	restate.WithInitialRetryInterval(200*time.Millisecond), restate.WithRetryIntervalFactor(2),
 	restate.WithMaxRetryInterval(30*time.Second), restate.WithMaxRetryAttempts(1_000_000_000))
 
-// Services are what the flows call. Without the data platform's and the features
-// service's addresses there are no game nights here: the clock still runs that work
-// (internal/jobs), and this service holds a team's flows alone.
+// Handlers is each object's handlers. Only an object that has one for it is given a time (giveTime).
+var Handlers = map[string][]string{
+	backend.PickupObject:      PickupHandlers,
+	backend.LaneObject:        LaneHandlers,
+	backend.AskObject:         AskHandlers,
+	backend.AccountObject:     AccountHandlers,
+	backend.CheckinObject:     CheckinHandlers,
+	backend.TeamObject:        TeamHandlers,
+	backend.CalendarObject:    CalendarHandlers,
+	dataplatform.NightObject:  NightHandlers,
+	MorningObject:             MorningHandlers,
+	dataplatform.EngineObject: EngineHandlers,
+	dataplatform.SourceObject: SourceHandlers,
+	NewsReaderObject:          NewsReaderHandlers,
+	LateScratchObject:         LateScratchHandlers,
+	backend.LeagueObject:      LeagueHandlers,
+	TimersObject:              TimersHandlers,
+}
+
+// Services are what the flows call.
 type Services struct {
 	Backend      *Backend
-	DataPlatform *DataPlatform // nil: no game nights
-	Features     *Features     // nil: no game nights
-	Metrics      *Metrics      // nil: the metrics proxy's jobs aren't run
-	Sources      bool          // SOURCES_IN_FLOWS: the outside sources and what follows from them, with the game nights
-	Leagues      bool          // LEAGUES_IN_FLOWS: our copy of each fantasy league, with the game nights
+	DataPlatform *DataPlatform
+	Features     *Features
+	Metrics      *Metrics
+	Leagues      bool // LEAGUES_IN_FLOWS: our copy of each fantasy league is kept
 
 	// LastRead is when an outside source was last read (zero: not yet), which goes on every
-	// few minutes, day and night. nil: no source is read here.
+	// few minutes, day and night.
 	LastRead func() time.Time
 }
 
-// Connect makes the clients for the addresses cfg has. With the data platform's,
-// each look and each run of a job is reported to it.
+// Connect makes the clients for the addresses cfg has. Each look and each run of a job
+// is reported to the data platform.
 func Connect(cfg Config, log zerolog.Logger) Services {
-	var reports *reporter.Reporter
-	if cfg.DataPlatformURL != "" {
-		reports = reporter.New(strings.TrimRight(cfg.DataPlatformURL, "/"), cfg.Token, log)
+	reports := reporter.New(strings.TrimRight(cfg.DataPlatformURL, "/"), cfg.Token, log)
+	return Services{
+		Backend:      NewBackend(cfg.BackendURL, cfg.Token, reports),
+		DataPlatform: NewDataPlatform(cfg.DataPlatformURL, cfg.Token, reports),
+		Features:     NewFeatures(cfg.FeaturesURL, cfg.FeaturesToken, reports),
+		Metrics:      NewMetrics(cfg.MetricsURL, cfg.MetricsToken, reports),
+		Leagues:      cfg.Leagues,
+		LastRead:     reports.LastDone,
 	}
-	s := Services{Backend: NewBackend(cfg.BackendURL, cfg.Token, reports), Sources: cfg.Sources, Leagues: cfg.Leagues}
-	if cfg.GameNights() {
-		s.DataPlatform = NewDataPlatform(cfg.DataPlatformURL, cfg.Token, reports)
-		s.Features = NewFeatures(cfg.FeaturesURL, cfg.FeaturesToken, reports)
-	}
-	if cfg.MetricsURL != "" {
-		s.Metrics = NewMetrics(cfg.MetricsURL, cfg.MetricsToken, reports)
-	}
-	if s.serving().Sources {
-		s.LastRead = reports.LastDone
-	}
-	return s
-}
-
-// serving is what the objects may send to each other. The sources need the game nights'
-// objects: what one finds has the engine price again and times the calendar. The leagues
-// need the data platform, whose list of timers is read for the game nights.
-func (s Services) serving() Serving {
-	nights := s.DataPlatform != nil && s.Features != nil
-	return Serving{GameNights: nights, Sources: nights && s.Sources, Leagues: nights && s.Leagues, Metrics: nights && s.Metrics != nil}
 }
 
 // Objects are the definitions this service serves, over those services' steps.
 func (s Services) Objects() []restate.ServiceDefinition {
-	serving := s.serving()
 	objects := []restate.ServiceDefinition{
 		Pickup{Backend: s.Backend}.Definition(),
 		Lane{Backend: s.Backend}.Definition(),
 		Ask{Backend: s.Backend}.Definition(),
-		Account{Backend: s.Backend, Serving: serving}.Definition(),
+		Account{Backend: s.Backend}.Definition(),
 		Checkin{Backend: s.Backend}.Definition(),
-		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Metrics: s.Metrics, Serving: serving}.Definition(),
+		Team{Backend: s.Backend}.Definition(),
+		LateScratch{Backend: s.Backend}.Definition(),
+		Calendar{DataPlatform: s.DataPlatform, Backend: s.Backend, Metrics: s.Metrics}.Definition(),
+		Night{DataPlatform: s.DataPlatform}.Definition(),
+		Morning{DataPlatform: s.DataPlatform}.Definition(),
+		Engine{Features: s.Features, DataPlatform: s.DataPlatform}.Definition(),
+		Source{DataPlatform: s.DataPlatform}.Definition(),
+		NewsReader{DataPlatform: s.DataPlatform}.Definition(),
+		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Metrics: s.Metrics, Leagues: s.Leagues}.Definition(),
 	}
-	if serving.GameNights {
-		objects = append(objects,
-			Night{DataPlatform: s.DataPlatform, Serving: serving}.Definition(),
-			Morning{DataPlatform: s.DataPlatform, Serving: serving}.Definition(),
-			Calendar{DataPlatform: s.DataPlatform, Backend: s.Backend, Metrics: s.Metrics, Serving: serving}.Definition(),
-			Engine{Features: s.Features, DataPlatform: s.DataPlatform}.Definition(),
-		)
-	}
-	if serving.Sources {
-		objects = append(objects,
-			Source{DataPlatform: s.DataPlatform, Serving: serving}.Definition(),
-			NewsReader{DataPlatform: s.DataPlatform, Serving: serving}.Definition(),
-			LateScratch{Backend: s.Backend}.Definition(),
-			Team{Backend: s.Backend}.Definition(),
-		)
-	}
-	if serving.Leagues {
-		objects = append(objects, League{DataPlatform: s.DataPlatform, Serving: serving}.Definition())
+	if s.Leagues {
+		objects = append(objects, League{DataPlatform: s.DataPlatform}.Definition())
 	}
 	return objects
 }
 
-// Handlers is each object's handlers, which registration checks Restate lists.
-func (s Services) Handlers() map[string][]string {
-	handlers := map[string][]string{
-		backend.PickupObject:  PickupHandlers,
-		backend.LaneObject:    LaneHandlers,
-		backend.AskObject:     AskHandlers,
-		backend.AccountObject: AccountHandlers,
-		backend.CheckinObject: CheckinHandlers,
-		TimersObject:          TimersHandlers,
+// Served is the handlers of those objects, which registration waits for.
+func (s Services) Served() map[string][]string {
+	served := maps.Clone(Handlers)
+	if !s.Leagues {
+		delete(served, backend.LeagueObject)
 	}
-	serving := s.serving()
-	if serving.GameNights {
-		handlers[dataplatform.NightObject] = NightHandlers
-		handlers[MorningObject] = MorningHandlers
-		handlers[backend.CalendarObject] = CalendarHandlers
-		handlers[dataplatform.EngineObject] = EngineHandlers
-	}
-	if serving.Sources {
-		handlers[dataplatform.SourceObject] = SourceHandlers
-		handlers[NewsReaderObject] = NewsReaderHandlers
-		handlers[LateScratchObject] = LateScratchHandlers
-		handlers[backend.TeamObject] = TeamHandlers
-	}
-	if serving.Leagues {
-		handlers[backend.LeagueObject] = LeagueHandlers
-	}
-	return handlers
+	return served
 }
-
-// TimerLists are the keys of Timers whose lists this service sets its timers from.
-func (s Services) TimerLists() []string { return s.serving().lists() }

@@ -26,7 +26,6 @@ import (
 // timed by the list the calendar reads each day (Timers).
 type League struct {
 	DataPlatform *DataPlatform
-	Serving      Serving
 	Retry        Retry // after a look the data platform didn't answer
 }
 
@@ -38,7 +37,7 @@ var LeagueHandlers = append(slices.Clone(backend.LeagueCommands), lookHandlers..
 func (l League) timer() timer { return timer{object: backend.LeagueObject, retry: l.Retry} }
 
 func (l League) looker() looker {
-	return looker{timer: l.timer(), call: l.DataPlatform.LookAtLeague, serving: l.Serving, marks: true, opens: true}
+	return looker{timer: l.timer(), call: l.DataPlatform.LookAtLeague, marks: true, opens: true}
 }
 
 // Definition is what the flows service serves.
