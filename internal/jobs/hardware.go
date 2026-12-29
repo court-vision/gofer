@@ -43,6 +43,7 @@ func Hardware(services []addresses.Service, token string, log zerolog.Logger) sc
 		Schedule:  hardwareClock,
 		Singleton: true,
 		Timeout:   2 * hardwareTimeout,
+		Aside:     true, // it needs neither the data platform nor Restate, which the watcher hears of through /working
 		Task:      askHardware{services: services, token: token, log: log.With().Str("job", "hardware").Logger()},
 	}
 }
