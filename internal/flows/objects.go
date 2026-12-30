@@ -2,7 +2,6 @@ package flows
 
 import (
 	"maps"
-	"strings"
 	"time"
 
 	"gofer/internal/reporter"
@@ -57,9 +56,9 @@ type Services struct {
 }
 
 // Connect makes the clients for the addresses cfg has. Each look and each run of a job
-// is reported to the data platform.
+// is measured (reporter).
 func Connect(cfg Config, log zerolog.Logger) Services {
-	reports := reporter.New(strings.TrimRight(cfg.DataPlatformURL, "/"), cfg.Token, log)
+	reports := reporter.New(log)
 	return Services{
 		Backend:      NewBackend(cfg.BackendURL, cfg.Token, reports),
 		DataPlatform: NewDataPlatform(cfg.DataPlatformURL, cfg.Token, reports),

@@ -15,8 +15,8 @@ import (
 // Job-specific settings (endpoints, schedules, timeouts) are hardcoded in
 // internal/jobs/registry.go — only global service settings live here.
 type Config struct {
-	// The data platform: live stats and the plays are asked of it, and every run
-	// is reported to it. (Named BACKEND_URL until 2026-12.)
+	// The data platform: live stats and the plays are asked of it. (Named BACKEND_URL
+	// until 2026-12.)
 	DataPlatformURL string
 	PipelineAuth    string
 
@@ -28,8 +28,9 @@ type Config struct {
 	LiveWireToken string
 
 	// The metrics proxy (the repo moxie): its private URL, and its bearer, which every service
-	// that sends to it has. Optional, but both or neither. With them the clock has the services
-	// in HardwareServices (HARDWARE_SERVICES, name=address) and itself measure what they take.
+	// that sends to it has. It hears how every run and every beat went, and the clock has the
+	// services in HardwareServices (HARDWARE_SERVICES, name=address) and itself measure what they
+	// take. Optional, for a local run, but both or neither.
 	MetricsURL       string
 	MetricsToken     string
 	HardwareServices []addresses.Service

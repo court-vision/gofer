@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"gofer/internal/ingress"
 
+	measure "github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/rs/zerolog"
 )
@@ -163,7 +165,9 @@ func askEndToEnd(t *testing.T, fake *fakeBackend) {
 	waitUntil(t, "the asks left timed", func() bool { return state()["timer"] != "" })
 }
 
-func checkinEndToEnd(t *testing.T, fake, platform *fakeBackend) {
+func checkinEndToEnd(t *testing.T, fake *fakeBackend) {
+	points, stop := measure.Recording() // the other objects' runs too, which go on beside it
+	defer stop()
 	key, _ := teamID()
 	path := backend.RunCheckinPath(key)
 	budget := backend.SpendID(9)
@@ -180,6 +184,9 @@ func checkinEndToEnd(t *testing.T, fake, platform *fakeBackend) {
 	asked := fake.askedOf(path)
 	if len(asked) != 4 || asked[0] != asked[3] || !strings.Contains(asked[3], `"reservation_id":9`) {
 		t.Fatalf("the backend was asked %q", asked)
+	}
+	if as := fake.requests(path); as[0] == "" || len(slices.Compact(as)) != 1 {
+		t.Fatalf("the calls of one check-in came as the requests %q, want one", as)
 	}
 
 	// The same command again, as the backend sends it when it doesn't know whether the first arrived
@@ -204,18 +211,23 @@ func checkinEndToEnd(t *testing.T, fake, platform *fakeBackend) {
 		t.Fatalf("a refusal = %d after %d calls", status, n)
 	}
 
-	// Only the refused one is a run that failed: the other was run to its end
-	failures := func(path string) (n int) {
-		for _, body := range platform.askedOf(jobRuns) {
-			if strings.Contains(body, `"dime-checkins"`) && strings.Contains(body, `"failure"`) && strings.Contains(body, path+":") {
+	// Only the refused one is a run that failed: the other was run to its end, and no flow but its own is answered 404
+	var said string
+	failed := func(why string) (n int) {
+		for _, p := range points() {
+			if *p.Subject == "dime-checkins" && p.Why != nil && *p.Why == why {
+				said = string(p.Detail)
 				n++
 			}
 		}
 		return n
 	}
-	waitUntil(t, "the refusal reported", func() bool { return failures(backend.RunCheckinPath(refused)) == 1 })
-	if n := failures(path); n != 0 {
-		t.Fatalf("%d failed runs reported of a check-in that was run to its end", n)
+	waitUntil(t, "the refusal measured", func() bool { return failed("answered 422") == 1 })
+	if want := `{"request":"` + fake.requests(backend.RunCheckinPath(refused))[0] + `"}`; said != want {
+		t.Fatalf("the refused run says %s, want %s", said, want)
+	}
+	if n := failed("answered 404"); n != 0 {
+		t.Fatalf("%d failed runs measured of a check-in that was run to its end", n)
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 	"gofer/internal/reporter"
 	"gofer/internal/scheduler"
 
+	"github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/court-vision/typestry/go/dataplatform"
 	"github.com/go-co-op/gocron/v2"
 	"github.com/rs/zerolog"
@@ -29,7 +30,7 @@ func testRegistry() []scheduler.JobDef {
 	log := zerolog.New(io.Discard)
 	cfg := &config.Config{DataPlatformURL: "http://data.test", PipelineAuth: "test-token", RequestTimeout: time.Second}
 	return RegisterAll(pipeline.NewClient(cfg, log), ingress.New("http://restate.test", "test-token"), nil, nil,
-		reporter.New(cfg.DataPlatformURL, cfg.PipelineAuth, log), log)
+		reporter.New(log), log)
 }
 
 // expected mirrors the registry one-for-one. Update it deliberately when a
@@ -69,8 +70,8 @@ func TestRegisterAllDefinitions(t *testing.T) {
 		case liveJob: // live_test.go
 		case sourceTick:
 			beats = append(beats, job.source)
-			if job.name != want.name || job.flows == nil || job.rep == nil {
-				t.Errorf("%s: %+v", want.name, job)
+			if job.flows == nil {
+				t.Errorf("%s: sends its beats nowhere", want.name)
 			}
 		default:
 			t.Errorf("%s: task is %T", want.name, got.Task)
@@ -135,8 +136,7 @@ func TestScheduleNextFire(t *testing.T) {
 	}
 }
 
-// A beat is sent until Restate takes it, with the time it was for. The read it sets off
-// is the flows' to report; a beat that never got in is reported here.
+// A beat is sent until Restate takes it, with the time it was for, and is measured once.
 func TestABeat(t *testing.T) {
 	var mu sync.Mutex
 	refusals, sent := 2, []dataplatform.Tick{}
@@ -161,15 +161,9 @@ func TestABeat(t *testing.T) {
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	defer restate.Close()
-	reports := make(chan reporter.RunReport, 10)
-	platform := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		var run reporter.RunReport
-		_ = json.NewDecoder(r.Body).Decode(&run)
-		reports <- run
-	}))
-	defer platform.Close()
-	beat := sourceTick{flows: ingress.New(restate.URL, "test-token"), source: ingress.SourceProfiles, name: "player-profiles", log: zerolog.Nop(),
-		rep: reporter.New(platform.URL, "test-token", zerolog.Nop()), retry: time.Millisecond}
+	points, stop := metrics.Recording()
+	defer stop()
+	beat := sourceTick{flows: ingress.New(restate.URL, "test-token"), source: ingress.SourceProfiles, log: zerolog.Nop(), retry: time.Millisecond}
 
 	if err := beat.Run(t.Context()); err != nil {
 		t.Fatal(err)
@@ -185,13 +179,10 @@ func TestABeat(t *testing.T) {
 	if err := beat.Run(ctx); err == nil {
 		t.Fatal("a beat nobody took is a success")
 	}
-	select {
-	case run := <-reports: // the first one reported, so the beat that got in wasn't
-		if run.JobName != "player-profiles" || run.Result != "failure" || run.Attempts < 2 || run.ErrorMessage == nil {
-			t.Fatalf("reported %+v", run)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("not reported")
+	got := points()
+	if len(got) != 2 || got[0].Metric != "clock.beat" || *got[0].Subject != "profiles" || got[0].Outcome != "ok" ||
+		got[1].Outcome != "failed" || *got[1].Why != "Restate didn't take it" || *got[1].Value < 90 {
+		t.Fatalf("measured %+v", got)
 	}
 }
 

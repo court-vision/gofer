@@ -77,15 +77,6 @@ func (c Calendar) Look(ctx restate.ObjectContext, why backend.Look) (backend.Tol
 
 // Fire runs the job, and times the next.
 func (c Calendar) Fire(ctx restate.ObjectContext, _ restate.Void) (restate.Void, error) {
-	switch restate.Key(ctx) {
-	case preGameJob, warningsJob, cleanUpJob:
-		// A step of the build before the event bus went, which asked whether the job was run here. A look that
-		// a deploy cuts off is replayed on the other build, either way, and needs the same steps there. It goes
-		// once that build is no longer one to go back to.
-		if _, err := restate.Run(ctx, func(restate.RunContext) (bool, error) { return true, nil }, restate.WithName("served")); err != nil {
-			return restate.Void{}, err
-		}
-	}
 	answered, err := looker{timer: c.timer(), call: c.run, marks: true}.run(ctx)
 	if err != nil || !answered || restate.Key(ctx) != dayTurnJob {
 		return restate.Void{}, err

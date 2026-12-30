@@ -207,11 +207,4 @@ func gameNightsEndToEnd(t *testing.T, platform, engine *fakeBackend) {
 			t.Fatalf("the check ran %d times", n)
 		}
 	})
-
-	t.Run("each run was reported", func(t *testing.T) {
-		// They are sent off the flow's path, so each may come a moment later
-		for _, job := range []string{"post-game", "daily-rankings", "data-quality", "playoffs", "engine-rerun", "night-prices"} {
-			waitUntil(t, job+" reported", func() bool { return reported(t, platform)[job] == "success 200" })
-		}
-	})
 }

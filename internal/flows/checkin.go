@@ -41,14 +41,15 @@ func (c Checkin) Run(ctx restate.ObjectContext, cmd backend.RunCheckin) (backend
 		return backend.CheckinAnswer{}, err
 	}
 	id, start := restate.Key(ctx), time.Now()
+	request := asOneRequest(ctx.Request().ID)
 	answer, err := restate.Run(ctx, func(rc restate.RunContext) (backend.CheckinAnswer, error) {
-		return c.Backend.RunCheckin(rc, id, cmd)
+		return c.Backend.RunCheckin(rc, id, request, cmd)
 	}, restate.WithInitialRetryInterval(time.Second), restate.WithRetryIntervalFactor(2),
 		restate.WithMaxRetryInterval(15*time.Second), restate.WithMaxRetryDuration(checkinPatience), restate.WithName("run"))
 	if err != nil {
 		if !cancelled(err) {
 			ctx.Log().Error("a check-in wasn't run to its end", "key", id, "error", err.Error())
-			c.Backend.CheckinGivenUp(start, err)
+			c.Backend.CheckinGivenUp(request, start, err)
 		}
 		return answer, err
 	}

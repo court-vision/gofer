@@ -49,15 +49,16 @@ func (f Facts) Take(ctx restate.Context, came backend.CameIn) (restate.Void, err
 	if err != nil {
 		return restate.Void{}, err
 	}
+	request := asOneRequest(ctx.Request().ID)
 	answer, err := restate.Run(ctx, func(rc restate.RunContext) (backend.FactsAnswer, error) {
-		return f.Backend.TakeFacts(rc, came)
+		return f.Backend.TakeFacts(rc, request, came)
 	}, restate.WithInitialRetryInterval(time.Second), restate.WithRetryIntervalFactor(2),
 		restate.WithMaxRetryInterval(time.Minute), restate.WithMaxRetryDuration(factsPatience), restate.WithName("take"))
 	if err != nil {
 		if !cancelled(err) {
 			ctx.Log().Error("nobody was told what came in", "verdicts", len(came.Verdicts), "news", len(came.News),
 				"schedule_moved", came.ScheduleMoved, "error", err.Error())
-			f.Backend.FactsGivenUp(start, err)
+			f.Backend.FactsGivenUp(request, start, err)
 		}
 		return restate.Void{}, err
 	}
