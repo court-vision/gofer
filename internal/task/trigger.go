@@ -1,9 +1,10 @@
 package task
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sync/atomic"
+	"net/http"
 	"time"
 
 	"gofer/internal/pipeline"
@@ -13,67 +14,34 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// TriggerTask posts to an endpoint once and returns.
+// TriggerTask calls one of the data-platform's endpoints for a job, each time it is asked to.
 // Retries are handled by the pipeline client.
-// If Reporter is set, an execution report is pushed to the data-platform after each run.
+// If Reporter is set, an execution report is pushed to the data-platform after each call.
 //
-// Every run gets a fresh correlation id. It travels to the data-platform as
+// Every call gets a fresh correlation id. It travels to the data-platform as
 // X-Correlation-ID (echoed on its http_request log line) and is logged here on
-// trigger_succeeded / trigger_failed, so one id joins a run to the
+// trigger_succeeded / trigger_failed, so one id joins a call to the
 // request it produced downstream.
 type TriggerTask struct {
 	Client   *pipeline.Client
+	Method   string // empty = POST
 	Endpoint string // path, plus optional query string, appended to the client's base URL
-	JobName  string // the job_name sent in run reports
+	JobName  string // the job_name sent in run reports to /v1/internal/cron/job-runs
 	Log      zerolog.Logger
 	Reporter *reporter.Reporter // optional; nil = no push reporting
 	// CheckStatus also fails a 2xx answer whose body says status "error" (a
 	// pipeline endpoint that ran its pipeline and reports how it went).
 	CheckStatus bool
-	// Then, when set, gets the answer of each run that succeeded (the
-	// live-stats job hands it to the live wire). It must return at once: the
-	// run waits for it.
-	Then func(answer string)
-	// Quiet, when set, reads each answer that succeeded for "nothing to do
-	// yet" (the live-stats route's data.quiet: no game is on). The job then
-	// rests: Resting passes over its ticks until QuietEvery after that run
-	// started, so a job on a short tick asks as often as it needs to only
-	// while there is something to read.
-	Quiet      func(answer string) bool
-	QuietEvery time.Duration
-
-	quietAt atomic.Int64 // start of the last run that answered quiet (unix ns); 0 = it didn't
 }
 
-// restSlack is how much sooner than QuietEvery a tick may come and still run:
-// the clock's ticks land a few milliseconds either side of their second, so a
-// tick due exactly QuietEvery after a quiet run must not be passed over.
-const restSlack = time.Second
-
-// Resting says whether a tick at now is passed over: the last run answered
-// quiet less than QuietEvery ago. The scheduler then neither runs nor records
-// the tick (scheduler.JobDef.Rest). A run that failed, or answered anything
-// else, ends the rest.
-func (t *TriggerTask) Resting(now time.Time) bool {
-	at := t.quietAt.Load()
-	return t.Quiet != nil && at != 0 && now.Sub(time.Unix(0, at)) < t.QuietEvery-restSlack
-}
-
-func (t *TriggerTask) Name() string { return "trigger:" + t.Endpoint }
-
-// ReportName is the job_name sent to the data-platform's /v1/internal/cron/job-runs.
-func (t *TriggerTask) ReportName() string { return t.JobName }
-
-func (t *TriggerTask) Run(ctx context.Context) error { return t.RunWith(ctx, nil) }
-
-// RunWith is Run with a request body of the caller's: a call that says what it
-// asks for (the games whose plays are due).
-func (t *TriggerTask) RunWith(ctx context.Context, body []byte) error {
+// Ask makes the call, with body as its request (nil = none), and returns the answer of one
+// that succeeded.
+func (t *TriggerTask) Ask(ctx context.Context, body []byte) (answer string, err error) {
 	cid := uuid.NewString()
 	log := t.Log.With().Str("correlation_id", cid).Logger()
 
 	triggeredAt := time.Now()
-	result := t.Client.PostEndpoint(ctx, t.Endpoint, cid, body)
+	result := t.Client.Call(ctx, cmp.Or(t.Method, http.MethodPost), t.Endpoint, cid, body)
 	if t.CheckStatus && result.Success {
 		if err := pipeline.ReportedError(result.ResponseBody); err != nil {
 			result.Success, result.Error = false, err
@@ -81,13 +49,6 @@ func (t *TriggerTask) RunWith(ctx context.Context, body []byte) error {
 	}
 	completedAt := time.Now()
 	durationMs := completedAt.Sub(triggeredAt).Milliseconds()
-	if t.Quiet != nil {
-		if result.Success && t.Quiet(result.ResponseBody) {
-			t.quietAt.Store(triggeredAt.UnixNano())
-		} else {
-			t.quietAt.Store(0)
-		}
-	}
 
 	if t.Reporter != nil {
 		var httpStatus *int
@@ -105,7 +66,7 @@ func (t *TriggerTask) RunWith(ctx context.Context, body []byte) error {
 			res = "failure"
 		}
 		t.Reporter.Report(
-			t.ReportName(),
+			t.JobName,
 			triggeredAt,
 			completedAt,
 			durationMs,
@@ -114,7 +75,7 @@ func (t *TriggerTask) RunWith(ctx context.Context, body []byte) error {
 			result.Attempts,
 			errMsg,
 			result.ResponseBody,
-			true, // every run here is a clock's
+			true, // every call here is a clock's
 		)
 	}
 
@@ -125,15 +86,12 @@ func (t *TriggerTask) RunWith(ctx context.Context, body []byte) error {
 			Int("status_code", result.StatusCode).
 			Dur("duration", result.Duration).
 			Msg("trigger_failed")
-		return fmt.Errorf("trigger failed after %d attempts: %w", result.Attempts, result.Error)
+		return "", fmt.Errorf("trigger failed after %d attempts: %w", result.Attempts, result.Error)
 	}
 	log.Info().
 		Int("attempts", result.Attempts).
 		Int("status_code", result.StatusCode).
 		Dur("duration", result.Duration).
 		Msg("trigger_succeeded")
-	if t.Then != nil {
-		t.Then(result.ResponseBody)
-	}
-	return nil
+	return result.ResponseBody, nil
 }

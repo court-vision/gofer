@@ -13,15 +13,16 @@ Six Railway services build from here. Each runs one binary, and the binary, its 
 | `watcher` | `cmd/watcher` | `Dockerfile.watcher` | Asks every service once a minute whether it is up, and tells Discord when one isn't. See **The watcher**. |
 | `restate` | `restate` | `Dockerfile.restate` | Restate's server: the pinned image, its settings and its key maker. |
 
-`clock` is a small, always-on Go service: an in-process cron scheduler with five jobs. One reads the live box scores while games are on; the other four are beats, each a signed message that tells an outside source's flow that it is time to read. Everything else that runs at a time or after something else is a durable flow, with a timer of its own.
+`clock` is a small, always-on Go service: an in-process cron scheduler with six jobs. Two are the live games: which are coming, and the box scores of those that are on. The other four are beats, each a signed message that tells an outside source's flow that it is time to read. Everything else that runs at a time or after something else is a durable flow, with a timer of its own.
 
 ## How the clock fits into Court Vision
 
 ```
  clock (one Railway service, one Go process)
  ┌──────────────────────────────────────────┐
- │ gocron scheduler (UTC)                   │  POST /v1/internal/pipelines/live-stats
- │   live-stats, every 5 s of a game night ─┼──────────────────────────────────────────►  data-platform ──writes──► PostgreSQL
+ │ gocron scheduler (UTC)                   │  GET, POST /v1/internal/live-games/nba
+ │   live-games: when does each game start  │
+ │   live-stats, each game every 5 s ───────┼──────────────────────────────────────────►  data-platform ──writes──► PostgreSQL
  │      its answer: the sheet ──────────────┼──►  live-wire ──► browsers                     ▲                         (nba.*)
  │                  plays that are due ─────┼──────────────────────────────────────────────  │
  │                  where the night stands ─┼──►  restate ──► flows ── a look at a time ─────┤
@@ -58,6 +59,7 @@ gofer/
 │   ├── config/config.go       # The clock's env var loading and validation (global settings only)
 │   ├── addresses/             # Reads a setting that lists services (name=address), for the clock and the watcher
 │   ├── jobs/registry.go       # THE job table — one JobDef per scheduled job
+│   ├── jobs/live.go           # The clock of a sport's live games: which are coming, and when each is read
 │   ├── jobs/tick.go           # A beat for an outside source, sent to its flow
 │   ├── jobs/plays.go          # Reads the plays of the games a live-stats answer says are due, beside that job
 │   ├── jobs/hardware.go       # Has every service measure the memory and processor it takes
@@ -87,15 +89,16 @@ gofer/
 
 ## Jobs
 
-All schedules are evaluated in **UTC** (`gocron.WithLocation(time.UTC)`). NBA game times are US/Eastern, which is UTC-4 (EDT) from mid-March to early November and UTC-5 (EST) otherwise, so the live window is padded by an hour to hold across the DST switch. `live-stats` uses a six-field expression whose first field is seconds (`WithSeconds: true`); the others are standard five-field cron. What follows the fantasy day's turn at 3 AM ET is a flow's own timer (`Calendar/day-turn`).
+All schedules are evaluated in **UTC** (`gocron.WithLocation(time.UTC)`). NBA game times are US/Eastern, which is UTC-4 (EDT) from mid-March to early November and UTC-5 (EST) otherwise, so a job at a fixed UTC hour moves by one in Eastern time. `live-games` and `live-stats` use a six-field expression whose first field is seconds (`WithSeconds: true`), and pass over every tick with nothing to do ([`live.go`](internal/jobs/live.go): not called, reported or logged); the others are standard five-field cron. What follows the fantasy day's turn at 3 AM ET is a flow's own timer (`Calendar/day-turn`).
 
 | Job | UTC schedule | Eastern equivalent | What it calls | What it does |
 |---|---|---|---|---|
-| `live-stats` | `*/5 * 16-23,0-7 * * *` (6-field) | every 5 s while a game is on, every 15 s otherwise, noon–3:59 AM EDT (11:00 AM–2:59 AM EST) | data-platform `/v1/internal/pipelines/live-stats` | No-op unless games today and within 15 min of the first tip, and once every game is final and stored; runs in milliseconds then, and answers `data.quiet: true`. After a quiet answer the job rests: its ticks are passed over (not called, reported or logged) until 15 s after that run started, so it asks every 5 s only while games are on. Falls back to the live scoreboard for playoff dates missing from `nba.games`. Its answer carries the night's sheet for the live wire, names the games whose plays are due (`data.plays_due`), which the clock then asks for on their own (reported as `live-plays`; see **Plays** under **The live wire**), and says where the night stands (`data.night`), which goes to the night's flow. |
+| `live-games` | `*/5 * * * * *` (6-field), resting | when the clock starts, then daily 9:00 AM EDT (8:00 AM EST) | data-platform `GET /v1/internal/live-games/nba` | The NBA games of tonight and the next two days: when each starts and how it stands. It is what `live-stats` goes by. Asked for again each minute until it is answered; until then the clock goes by the list it has. If the night is over already, it says so, and that goes to the night's flow. |
+| `live-stats` | `*/5 * * * * *` (6-field), resting | each game every 5 s, from half an hour before its own tip until it is stored | data-platform `POST /v1/internal/live-games/nba` | Reads the box scores of the games it names, all that are due in one call. The answer says how each game stands: `ahead`, `on`, `final` (over, and read some minutes more, since the NBA corrects) or `stored`, and one that is stored isn't asked for again. A game that was moved is waited for at its new start. One that hasn't begun an hour after its start is asked for every 5 minutes. With no game due there is no call. The answer also carries the night's sheet for the live wire, names the games whose plays are due (`data.plays_due`), which the clock then asks for on their own (reported as `live-plays`; see **Plays** under **The live wire**), and says where the night stands (`data.night`), which goes to the night's flow. |
 | `availability` | `*/2 * * * *` | every even minute, all day | the flows' `Source/availability` | A look (one `nba.games` read unless a feed is due): ESPN's injury list every 10 min and every beat in the 90 min before a tip, ESPN fantasy every 15 min on a game day from 11 AM ET (hourly otherwise), each game's box score in the 35 min before its tip. Its slots assume even minutes. |
 | `news` | `*/5 * * * *` | every 5 minutes, all day | `Source/news` | ESPN's injury notes, Rotowire's newest items and a third of the ESPN per-player watch set (tracked rosters plus the most-rostered others) every beat, RealGM one beat in three. The data-platform counts beats in 5-minute slots. |
 | `player-profiles` | `55 10 * * *` | daily 6:55 AM EDT (5:55 AM EST) | `Source/profiles` | Every active player's team and profile (one NBA call, a few seconds), and a new player's `nba.players` row: the only daily read of who plays where. Five minutes before the preseason snapshot, which needs today's rosters. |
-| `schedule-sync` | `0 12 * * 1` | Mondays 8:00 AM EDT (7:00 AM EST) | `Source/schedule` | Future `nba.games` rows (tip-off times, moved or postponed games) from the NBA CDN feed. |
+| `schedule-sync` | `0 12 * * *` | daily 8:00 AM EDT (7:00 AM EST) | `Source/schedule` | Future `nba.games` rows (tip-off times, moved or postponed games) from the NBA CDN feed. An hour before `live-games`, and daily because a playoff round's games are only set days ahead. |
 | `hardware` | `*/5 * * * *` | every 5 minutes | `/hardware` of each service in `HARDWARE_SERVICES` | Has every service measure the memory and processor it takes (**Hardware**, below). Not in the registry but in [`hardware.go`](internal/jobs/hardware.go). Registered only when `METRICS_URL` and `METRICS_TOKEN` are set. |
 
 The four between `live-stats` and `hardware` are **beats** ([`tick.go`](internal/jobs/tick.go)): one signed message to the source's object, which has the data-platform read the source and passes on what changed (**The outside sources**). A beat Restate doesn't take is sent again until the job's timeout and only then reported as a failure; the read itself is reported by the flows, under the same name.
@@ -103,8 +106,8 @@ The four between `live-stats` and `hardware` are **beats** ([`tick.go`](internal
 Job-level settings that apply to all of the above:
 
 - **Singleton** — every job runs in `LimitModeReschedule`: if the previous run is still in flight, the new tick is skipped.
-- **Timeout** — a beat goes on being sent for 90 s (`availability`), 4 minutes (`news`) or an hour (the daily and the weekly one). `live-stats` has none: its requests are bounded by `REQUEST_TIMEOUT` and `MAX_RETRIES`. `hardware` has 20 s, and each service it asks 10.
-- **Reporting** — after every run of `live-stats` and `live-plays`, `TriggerTask` POSTs a `RunReport` (`job_name`, timings, HTTP status, attempts, error, response snippet) to `/v1/internal/cron/job-runs`. The `job_name` is the registry name, which is what the data-platform dashboard keys on.
+- **Timeout** — a beat goes on being sent for 90 s (`availability`), 4 minutes (`news`) or an hour (the two daily ones). `live-games` and `live-stats` have none: their requests are bounded by `REQUEST_TIMEOUT` and `MAX_RETRIES`. `hardware` has 20 s, and each service it asks 10.
+- **Reporting** — after every call of `live-games`, `live-stats` and `live-plays`, `TriggerTask` POSTs a `RunReport` (`job_name`, timings, HTTP status, attempts, error, response snippet) to `/v1/internal/cron/job-runs`. The `job_name` is the registry name, which is what the data-platform dashboard keys on.
 
 All of this but `hardware` lives in one file: [`internal/jobs/registry.go`](internal/jobs/registry.go). The table above is asserted by `internal/jobs/registry_test.go`, so a schedule edit has to be made in both places.
 
@@ -185,7 +188,7 @@ Scheduler uptime plus the runtime state of every registered job — `next_run` f
   "jobs": [
     {
       "name": "live-stats",
-      "schedule": "*/5 * 16-23,0-7 * * *",
+      "schedule": "*/5 * * * * *",
       "last_run": "2026-11-01T02:15:30.412Z",
       "next_run": "2026-11-01T02:15:35Z",
       "last_result": "success",
@@ -197,8 +200,8 @@ Scheduler uptime plus the runtime state of every registered job — `next_run` f
     },
     {
       "name": "schedule-sync",
-      "schedule": "0 12 * * 1",
-      "next_run": "2026-11-02T12:00:00Z",
+      "schedule": "0 12 * * *",
+      "next_run": "2026-11-01T12:00:00Z",
       "last_result": "never",
       "run_count": 0
     }
@@ -266,7 +269,7 @@ The `clock` service, built from `Dockerfile.clock` (`RAILWAY_DOCKERFILE_PATH`), 
 - Health check: `GET /health` on Railway's `PORT` (the service falls back to it when `HTTP_PORT` is unset). Always `200` while the process runs, so a failing check means the process is down, not degraded.
 - Alerts: none from this service — see **Alerting**. The project webhook for failed, crashed and out-of-memory deploys points at the data-platform's `/v1/webhooks/railway`.
 - Restart policy: always. On `SIGTERM` the scheduler stops accepting ticks, in-flight runs get `DRAIN_TIMEOUT` to finish, then the HTTP server closes.
-- A redeploy mid-window is safe: any tick lost during the restart is covered by the next one, and the first answer of the new process says again where the night stands. Only a restart across 10:55 UTC, or 12:00 UTC on a Monday, skips that day's read of the profiles or that week's of the schedule.
+- A redeploy mid-window is safe: the new process asks for the list of games first, which says how each one stands and whether the night is over, and goes on from there. Only a restart across 10:55 or 12:00 UTC skips that day's read of the profiles or of the schedule.
 
 ## The live wire
 
@@ -366,7 +369,7 @@ Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-
 | `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy: its private URL, and its bearer. Without both, nothing is measured. |
 | `PORT` | `8084` | Railway injects it. |
 
-Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notifier`, the variables above, health check `/health`, no public domain. Give it 45 seconds to drain, so a deploy doesn't cut off a send. Tests: `go test ./internal/notify/` plays the push services and Resend itself. `NOTIFIER_TEST_DATABASE_URL`, a superuser on a throwaway Postgres, adds the queries, run as the user that `role.sql` makes.
+Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.notifier`, the variables above, health check `/health`, no public domain. Give it 45 seconds to drain, so a deploy doesn't cut off a send. Tests: `go test ./internal/notify/` plays the push services and Resend itself. `NOTIFIER_TEST_DATABASE_URL` adds the queries, run as the user that `role.sql` makes: it names a database that the backend's `migrations/make_database.sh` made, with a superuser, on a throwaway Postgres.
 
 ## The watcher
 
