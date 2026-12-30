@@ -188,6 +188,9 @@ func (l *Live) due(now time.Time) []dataplatform.LiveGameID {
 // readGames has the games that are due read, and goes by how the answer says they stand.
 func (l *Live) readGames(ctx context.Context, now time.Time) error {
 	ids := l.due(now)
+	if len(ids) == 0 { // the list took the last one off since the scheduler looked
+		return nil
+	}
 	l.mu.Lock()
 	for _, id := range ids {
 		if game := l.games[id]; game != nil {

@@ -194,6 +194,14 @@ func TestTheListIsAskedForAtTheStartEachDayAndEachMinuteUntilItIsAnswered(t *tes
 	}
 }
 
+// The list may take the last game off between the scheduler's look at the clock and the read.
+func TestAReadWithNoGameLeftMakesNoCall(t *testing.T) {
+	c := startLive(t, &slate{list: []dataplatform.LiveGame{}})
+	if err := c.readGames(t.Context(), tip); err != nil || len(c.s.reads) != 0 {
+		t.Errorf("it made the reads %q, error %v", c.s.reads, err)
+	}
+}
+
 // An answer without a list in it takes nothing off the clock, which asks again a minute later.
 func TestAListThatIsNoneLeavesTheGamesAsTheyWere(t *testing.T) {
 	for _, answer := range []string{
