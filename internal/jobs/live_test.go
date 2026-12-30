@@ -22,6 +22,7 @@ import (
 type slate struct {
 	t      *testing.T
 	list   []dataplatform.LiveGame // what the list says; nil: it isn't answered
+	listed string                  // the list's answer as it is, in place of what list says
 	night  *dataplatform.NightState
 	answer string // a read's answer as it is, in place of what games says
 	games  []dataplatform.LiveGame
@@ -34,6 +35,10 @@ func (s *slate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.Method + " " + r.URL.Path {
 	case "GET /v1/internal/live-games/nba":
 		s.lists++
+		if s.listed != "" {
+			_, _ = io.WriteString(w, s.listed)
+			return
+		}
 		if s.list == nil {
 			http.Error(w, "down", http.StatusNotFound) // which isn't tried again
 			return
@@ -186,6 +191,29 @@ func TestTheListIsAskedForAtTheStartEachDayAndEachMinuteUntilItIsAnswered(t *tes
 	s.list = []dataplatform.LiveGame{game("another", morning, on)}
 	if got := c.tick(morning.Add(time.Minute)); got != "another" {
 		t.Errorf("after the new list it read %q", got)
+	}
+}
+
+// An answer without a list in it takes nothing off the clock, which asks again a minute later.
+func TestAListThatIsNoneLeavesTheGamesAsTheyWere(t *testing.T) {
+	for _, answer := range []string{
+		`{"status":"error","message":"the games could not be read","data":null}`,
+		`{"status":"error","message":"the games could not be read","data":{"games":[]}}`,
+		`{"status":"success","message":"","data":null}`,
+		`not json`,
+	} {
+		tonight := []dataplatform.LiveGame{game("tonight", tip, on)}
+		s := &slate{list: tonight, games: tonight}
+		c := startLive(t, s)
+		c.tick(tip)
+		morning := time.Date(2026, time.December, 30, liveListHour, 0, 0, 0, time.UTC)
+		s.listed = answer
+		if got := c.tick(morning); got != "tonight" || s.lists != 2 {
+			t.Errorf("after %s it read %q, asked for the list %d times", answer, got, s.lists)
+		}
+		if c.listDue(morning.Add(liveListRetry-time.Second)) || !c.listDue(morning.Add(liveListRetry)) {
+			t.Errorf("after %s the list isn't due again a minute later", answer)
+		}
 	}
 }
 

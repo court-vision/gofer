@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -87,9 +88,11 @@ func NewLive(sport sport, client *pipeline.Client, rep *reporter.Reporter, took 
 		return &task.TriggerTask{Client: client, Method: method, Endpoint: path, JobName: job, Reporter: rep,
 			Log: log.With().Str("job", job).Logger()}
 	}
+	list := call("GET", dataplatform.ListLiveGamesPath(sport.key), "live-games")
+	list.CheckStatus = true // a list that says "error" would empty the clock
 	return &Live{
 		sport: sport,
-		list:  call("GET", dataplatform.ListLiveGamesPath(sport.key), "live-games"),
+		list:  list,
 		read:  call("POST", sport.path, sport.job),
 		took:  took,
 		night: night,
@@ -146,6 +149,9 @@ func (l *Live) readList(ctx context.Context, now time.Time) error {
 	var got dataplatform.LiveGamesResponse
 	if err := json.Unmarshal([]byte(answer), &got); err != nil {
 		return err
+	}
+	if got.Data.Games == nil { // a day without games is an empty list
+		return errors.New("the answer has no list of games")
 	}
 	l.mu.Lock()
 	l.listed = now
