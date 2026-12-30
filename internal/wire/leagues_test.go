@@ -4,13 +4,16 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/court-vision/typestry/go/dataplatform"
+	"github.com/rs/zerolog"
 )
 
 func at(league, version int) dataplatform.LeagueAt {
@@ -197,5 +200,19 @@ func TestALeagueIsToldOnceAndAgainIfItDidNotGetThroughOrAMinuteLater(t *testing.
 	if want := []string{`{"league_id":4,"version":12}`, `{"league_id":5,"version":1}`, `{"league_id":4,"version":13}`,
 		`{"league_id":4,"version":13}`, `{"league_id":4,"version":13}`}; !slices.Equal(got, want) {
 		t.Fatalf("got %v", got)
+	}
+}
+
+// A copy that is begun anew can be back at the version the wire has before the one in between was sent.
+func TestAVersionThatNoLongerHoldsIsNotSent(t *testing.T) {
+	f := NewForwarder("http://unused.invalid", token, zerolog.Nop()) // never run: what it would send stays
+	f.told[4] = told{version: 1, at: time.Now()}
+	f.OfferLeague(at(4, 2))
+	if !maps.Equal(f.leagues, map[dataplatform.LeagueID]int{4: 2}) {
+		t.Fatalf("to be sent: %v", f.leagues)
+	}
+	f.OfferLeague(at(4, 1))
+	if len(f.leagues) != 0 {
+		t.Fatalf("still to be sent: %v", f.leagues)
 	}
 }

@@ -133,6 +133,8 @@ func (f *Forwarder) OfferLeague(at dataplatform.LeagueAt) {
 	due := last.version != at.Version || time.Since(last.at) >= sayAgain
 	if due {
 		f.leagues[at.LeagueID] = at.Version
+	} else {
+		delete(f.leagues, at.LeagueID) // back at what the wire has: whatever waits is no longer so
 	}
 	f.mu.Unlock()
 	if due {

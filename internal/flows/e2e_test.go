@@ -88,6 +88,7 @@ func TestEndToEnd(t *testing.T) {
 	steps, retry := NewBackend(stub.URL, testToken, reports), Retry{First: time.Second, Max: 2 * time.Second}
 	looks, features := NewDataPlatform(platformStub.URL, testToken, reports), NewFeatures(engineStub.URL, "features-token", reports)
 	measured := NewMetrics(proxyStub.URL, "metrics-token", reports)
+	pagesTold = &told{}
 	handler, err := server.NewRestate().
 		Bind(Pickup{Backend: steps, Retry: retry}.Definition()).
 		Bind(Lane{Backend: steps, Retry: retry}.Definition()).

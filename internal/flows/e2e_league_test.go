@@ -17,8 +17,8 @@ import (
 	"gofer/internal/ingress"
 )
 
-// pagesTold is what the live wire would have been handed.
-var pagesTold told
+// pagesTold is what the live wire would have been handed, in this run of the test.
+var pagesTold *told
 
 type told struct {
 	mu       sync.Mutex
