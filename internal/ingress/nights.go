@@ -17,7 +17,8 @@ import (
 
 // Nights runs in the clock: it takes each live-stats answer and tells the
 // night's object in the flows where the night stands (every game final or not,
-// when box scores last went into the game log), which starts the post-game work.
+// when box scores last went into the game log), which starts the post-game work. A clock
+// that starts once the games are over gets it with the list of games instead (Tell).
 //
 // What it sends is a state, not a change: it is sent for as long as it differs from
 // the last one Restate took, and one that Restate didn't take is kept and sent again
@@ -50,18 +51,20 @@ func NewNights(client *Client, log zerolog.Logger) *Nights {
 		pending: map[string]*dataplatform.NightState{}, wake: make(chan struct{}, 1), retry: 30 * time.Second}
 }
 
-// Offer takes a live-stats answer. The night it carries, if any, is sent unless
-// Restate has it already.
+// Offer takes a live-stats answer, and tells of the night it carries, if any.
 func (n *Nights) Offer(answer string) {
 	var got dataplatform.LiveStatsResponse
 	if err := json.Unmarshal([]byte(answer), &got); err != nil {
 		n.log.Warn().Err(err).Str("event", "night_answer_unread").Msg("night_answer_unread")
 		return
 	}
-	night := got.Data.Night
-	if night == nil {
-		return
+	if got.Data.Night != nil {
+		n.Tell(got.Data.Night)
 	}
+}
+
+// Tell takes where a night stands. It is sent unless Restate has it already.
+func (n *Nights) Tell(night *dataplatform.NightState) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if written(night) == n.taken {
