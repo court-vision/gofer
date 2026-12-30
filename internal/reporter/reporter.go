@@ -18,6 +18,7 @@ var runs = metrics.New(metrics.Spec{
 	Name: "job.run", About: "A run of a job that gofer started", Subject: "job", Unit: "ms",
 	Alerts: []metrics.InARow{
 		failing(9, "live-stats"),    // every five seconds while games are on: nine misses is 45 s
+		failing(5, "live-games"),    // the day's games, asked for again each minute: until then the clock goes by the list it has
 		failing(18, "live-plays"),   // on the same beat: a minute and a half without a play read, not a slow file
 		failing(10, "night-prices"), // after each rerun of the engine: a miss costs the Model page one bar
 		// One run an attempt, and a failed one is tried again within minutes

@@ -16,7 +16,6 @@ import (
 	"gofer/internal/pipeline"
 	"gofer/internal/reporter"
 	"gofer/internal/scheduler"
-	"gofer/internal/task"
 
 	"github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/court-vision/typestry/go/dataplatform"
@@ -26,11 +25,11 @@ import (
 
 // testRegistry builds the registry the same way cmd/clock does, with clients
 // that never leave the process (nothing is triggered — only definitions are
-// inspected). live gets the live-stats answers.
-func testRegistry(live func(string)) []scheduler.JobDef {
+// inspected).
+func testRegistry() []scheduler.JobDef {
 	log := zerolog.New(io.Discard)
 	cfg := &config.Config{DataPlatformURL: "http://data.test", PipelineAuth: "test-token", RequestTimeout: time.Second}
-	return RegisterAll(pipeline.NewClient(cfg, log), ingress.New("http://restate.test", "test-token"), live,
+	return RegisterAll(pipeline.NewClient(cfg, log), ingress.New("http://restate.test", "test-token"), nil, nil,
 		reporter.New(log), log)
 }
 
@@ -43,8 +42,9 @@ var expected = []struct {
 	timeout     time.Duration
 	task        string
 }{
-	{"live-stats", "*/5 * 16-23,0-7 * * *", true, 0, "trigger:/v1/internal/pipelines/live-stats"},
-	{"schedule-sync", "0 12 * * 1", false, time.Hour, "tick:schedule"},
+	{"live-games", "*/5 * * * * *", true, 0, "live-games:nba"},
+	{"live-stats", "*/5 * * * * *", true, 0, "live-stats:nba"},
+	{"schedule-sync", "0 12 * * *", false, time.Hour, "tick:schedule"},
 	{"player-profiles", "55 10 * * *", false, time.Hour, "tick:profiles"},
 	{"availability", "*/2 * * * *", false, 90 * time.Second, "tick:availability"},
 	{"news", "*/5 * * * *", false, 4 * time.Minute, "tick:news"},
@@ -54,7 +54,7 @@ var expected = []struct {
 // crontab (with the right seconds flag) inside NewJob, so a bad expression surfaces
 // here instead of at boot.
 func TestRegisterAllDefinitions(t *testing.T) {
-	defs := testRegistry(nil)
+	defs := testRegistry()
 	if len(defs) != len(expected) {
 		t.Fatalf("expected %d jobs, got %d", len(expected), len(defs))
 	}
@@ -67,10 +67,7 @@ func TestRegisterAllDefinitions(t *testing.T) {
 			t.Errorf("job %d = %+v (%s), want %+v", i, got, got.Task.Name(), want)
 		}
 		switch job := got.Task.(type) {
-		case *task.TriggerTask:
-			if job.JobName != want.name || job.Client == nil || job.Reporter == nil {
-				t.Errorf("%s: reports as %q, with client %v and reporter %v", want.name, job.JobName, job.Client, job.Reporter)
-			}
+		case liveJob: // live_test.go
 		case sourceTick:
 			beats = append(beats, job.source)
 			if job.flows == nil {
@@ -93,7 +90,7 @@ func TestRegisterAllDefinitions(t *testing.T) {
 // off-by-one-hour edit fails loudly.
 func TestScheduleNextFire(t *testing.T) {
 	byName := make(map[string]scheduler.JobDef)
-	for _, def := range testRegistry(nil) {
+	for _, def := range testRegistry() {
 		byName[def.Name] = def
 	}
 	utc := func(y int, m time.Month, d, hh, mm, ss int) time.Time {
@@ -105,15 +102,12 @@ func TestScheduleNextFire(t *testing.T) {
 		from time.Time
 		want time.Time
 	}{
-		// live-stats: 5-second cadence (resting to 15 s with no game on), off 08:00–15:59 UTC.
+		// live-stats: every five seconds, all day; the clock of the games (live.go) passes over what isn't due.
+		{"live-stats", utc(2026, time.November, 1, 7, 59, 55), utc(2026, time.November, 1, 8, 0, 0)},
 		{"live-stats", utc(2026, time.November, 1, 16, 0, 0), utc(2026, time.November, 1, 16, 0, 5)},
-		{"live-stats", utc(2026, time.November, 1, 16, 0, 5), utc(2026, time.November, 1, 16, 0, 10)},
-		{"live-stats", utc(2026, time.November, 1, 23, 59, 55), utc(2026, time.November, 2, 0, 0, 0)},
-		{"live-stats", utc(2026, time.November, 1, 7, 59, 50), utc(2026, time.November, 1, 7, 59, 55)},
-		{"live-stats", utc(2026, time.November, 1, 7, 59, 55), utc(2026, time.November, 1, 16, 0, 0)},
-		// schedule-sync: Mondays 12:00 UTC (2026-08-31 is a Monday).
-		{"schedule-sync", utc(2026, time.August, 25, 0, 0, 0), utc(2026, time.August, 31, 12, 0, 0)},
-		{"schedule-sync", utc(2026, time.August, 31, 12, 0, 0), utc(2026, time.September, 7, 12, 0, 0)},
+		// schedule-sync: daily 12:00 UTC, an hour before the list of games is asked for.
+		{"schedule-sync", utc(2026, time.August, 25, 0, 0, 0), utc(2026, time.August, 25, 12, 0, 0)},
+		{"schedule-sync", utc(2026, time.August, 25, 12, 0, 0), utc(2026, time.August, 26, 12, 0, 0)},
 		// player-profiles: once a day at 10:55 UTC, before the preseason snapshot's 11:00 look.
 		{"player-profiles", utc(2026, time.August, 15, 10, 0, 0), utc(2026, time.August, 15, 10, 55, 0)},
 		{"player-profiles", utc(2026, time.August, 15, 10, 55, 0), utc(2026, time.August, 16, 10, 55, 0)},
@@ -192,28 +186,19 @@ func TestABeat(t *testing.T) {
 	}
 }
 
-// Each live-stats answer goes on (to the live wire, the plays reader and the night's
-// object), and the job rests on a quiet one: every 15 s with no game on, every 5 s
-// while one is. No other job rests.
-func TestLiveStatsAnswersAreHandedOnAndRestIt(t *testing.T) {
-	var got []string
-	for _, def := range testRegistry(func(a string) { got = append(got, a) }) {
-		if def.Name != "live-stats" {
+// Only the live games' two jobs pass over their ticks: the list is due at once, and no game is
+// until it has been read.
+func TestOnlyTheLiveGamesRest(t *testing.T) {
+	for _, def := range testRegistry() {
+		switch def.Name {
+		case "live-games", "live-stats":
+			if def.Rest == nil || def.Rest(time.Now()) != (def.Name == "live-stats") {
+				t.Errorf("%s: at the start the list is due and nothing else", def.Name)
+			}
+		default:
 			if def.Rest != nil {
 				t.Errorf("%s rests", def.Name)
 			}
-			continue
-		}
-		stats := def.Task.(*task.TriggerTask)
-		if stats.Then("answer"); !slices.Equal(got, []string{"answer"}) {
-			t.Errorf("handed on %q", got)
-		}
-		if def.Rest == nil || stats.Quiet == nil || stats.QuietEvery != 15*time.Second {
-			t.Fatalf("live-stats: Rest set %v, quiet every %v; want a rest of 15 s on a quiet answer", def.Rest != nil, stats.QuietEvery)
-		}
-		// Rest is the task's own: a task that has not answered quiet does not rest.
-		if def.Rest(time.Now()) {
-			t.Error("live-stats rests before any answer")
 		}
 	}
 }

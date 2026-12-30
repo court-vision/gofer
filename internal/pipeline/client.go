@@ -42,14 +42,6 @@ func NewClient(cfg *config.Config, log zerolog.Logger) *Client {
 	}
 }
 
-// Quiet reads a live-stats answer: the data-platform says no game is on, so
-// the run read nothing and the next can wait. Any other body, or one that isn't
-// that JSON, is not quiet.
-func Quiet(body string) bool {
-	var answer dataplatform.LiveStatsResponse
-	return json.Unmarshal([]byte(body), &answer) == nil && answer.Data.Quiet
-}
-
 // NewPrices reads a rerun's answer from the pricing engine: whether it published
 // a new state. When nothing had moved, when there was nothing to build on, and in
 // any body that isn't that answer, there are no new prices.
@@ -99,13 +91,13 @@ func truncateForLog(body string, maxLen int) string {
 	return body[:maxLen] + "...(truncated)"
 }
 
-// PostEndpoint POSTs to an endpoint and returns its answer. body is sent as JSON,
-// again on each retry (nil = none): the plays reader names the games it asks for.
+// Call sends a request to an endpoint and returns its answer. body is sent as JSON,
+// again on each retry (nil = none): the live reads name the games they ask for.
 //
 // A non-empty correlationID is sent as X-Correlation-ID and attached to every
 // log line of this call, retries included, so the request can be found in the
 // data-platform's http_request logs.
-func (c *Client) PostEndpoint(ctx context.Context, endpoint, correlationID string, body []byte) TriggerResult {
+func (c *Client) Call(ctx context.Context, method, endpoint, correlationID string, body []byte) TriggerResult {
 	startTime := time.Now()
 	url := c.baseURL + endpoint
 
@@ -115,6 +107,7 @@ func (c *Client) PostEndpoint(ctx context.Context, endpoint, correlationID strin
 	}
 
 	log.Info().
+		Str("method", method).
 		Str("url", url).
 		Int("body_bytes", len(body)).
 		Msg("triggering endpoint")
@@ -123,7 +116,7 @@ func (c *Client) PostEndpoint(ctx context.Context, endpoint, correlationID strin
 	if body != nil {
 		reader = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, reader)
+	req, err := http.NewRequestWithContext(ctx, method, url, reader)
 	if err != nil {
 		return TriggerResult{
 			Duration: time.Since(startTime),

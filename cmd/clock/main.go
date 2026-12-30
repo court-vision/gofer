@@ -66,7 +66,7 @@ func main() {
 		nights.Offer(answer)
 	}
 	sched := scheduler.New(log)
-	defs := jobs.RegisterAll(client, restate, live, rep, log)
+	defs := jobs.RegisterAll(client, restate, live, nights.Tell, rep, log)
 	if cfg.MetricsToken != "" {
 		defs = append(defs, jobs.Hardware(cfg.HardwareServices, cfg.MetricsToken, log))
 	} else {
