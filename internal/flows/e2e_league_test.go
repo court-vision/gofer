@@ -105,7 +105,8 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	if told := refresh(time.Now(), until); told.DueAt != nil {
 		t.Fatalf("told = %+v", told)
 	}
-	if s := state(); s["missed"] != "1" || s["mark"] != `"m2"` || dueIn(s) <= 0 || dueIn(s) > time.Minute {
+	// (a second from then at the most, so its time can be here by now: that it is held says it is timed)
+	if s := state(); s["missed"] != "1" || s["mark"] != `"m2"` || s["timer"] == "" || dueIn(s) > time.Minute {
 		t.Fatalf("held = %+v", s)
 	}
 	// One an operator cancels stops the league, as a cancelled fire does: it had taken the place of the look
