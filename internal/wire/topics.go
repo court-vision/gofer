@@ -3,6 +3,7 @@ package wire
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/court-vision/typestry/go/dataplatform"
@@ -17,6 +18,7 @@ const maxTopics = 32
 //	sheet            the night's stats: snapshot, lines and final events
 //	plays            every game's plays as they happen
 //	plays:<game id>  one game's plays (as many games as it likes)
+//	league:<id>      when our copy of a fantasy league changes (as many as it likes)
 //
 // comma separated. A stream that asks for nothing gets the sheet, which is all
 // there was before topics.
@@ -24,13 +26,18 @@ type Topics struct {
 	Sheet bool
 	Plays bool                            // every game's
 	Games map[dataplatform.NBAGameID]bool // these games' plays
+
+	Leagues map[dataplatform.LeagueID]bool // these fantasy leagues' versions
 }
 
-var gameID = regexp.MustCompile(`^[0-9]{10}$`)
+var (
+	gameID   = regexp.MustCompile(`^[0-9]{10}$`)
+	leagueID = regexp.MustCompile(`^[1-9][0-9]{0,8}$`)
+)
 
 // ParseTopics reads the topics parameter.
 func ParseTopics(raw string) (Topics, error) {
-	t := Topics{Games: map[dataplatform.NBAGameID]bool{}}
+	t := Topics{Games: map[dataplatform.NBAGameID]bool{}, Leagues: map[dataplatform.LeagueID]bool{}}
 	if strings.TrimSpace(raw) == "" {
 		t.Sheet = true
 		return t, nil
@@ -47,8 +54,11 @@ func ParseTopics(raw string) (Topics, error) {
 			t.Plays = true
 		case topic == "plays" && gameID.MatchString(of):
 			t.Games[dataplatform.NBAGameID(of)] = true
+		case topic == "league" && leagueID.MatchString(of):
+			id, _ := strconv.Atoi(of)
+			t.Leagues[dataplatform.LeagueID(id)] = true
 		default:
-			return t, fmt.Errorf("no topic %.40q: ask for sheet, plays or plays:<game id>", name)
+			return t, fmt.Errorf("no topic %.40q: ask for sheet, plays, plays:<game id> or league:<id>", name)
 		}
 	}
 	return t, nil

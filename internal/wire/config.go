@@ -11,7 +11,7 @@ import (
 type Config struct {
 	// Port the wire listens on: PORT (Railway injects it), else 8083.
 	Port string
-	// Token the clock sends with each sheet (LIVE_WIRE_TOKEN, required).
+	// Token the clock and the flows send with what they have to tell (LIVE_WIRE_TOKEN, required).
 	Token string
 	// Origins are the pages allowed to open a stream (LIVE_WIRE_ORIGINS, comma
 	// separated). A request from any other page is refused; one with no Origin
@@ -19,7 +19,8 @@ type Config struct {
 	Origins []string
 	// MaxStreams is how many streams the wire holds at once
 	// (LIVE_WIRE_MAX_STREAMS); MaxPerAddr how many one address may hold
-	// (LIVE_WIRE_MAX_PER_ADDR: one per open tab, so a household's few).
+	// (LIVE_WIRE_MAX_PER_ADDR). A tab somebody is looking at has up to three: its
+	// leagues, the night's sheet and a game's plays.
 	MaxStreams int
 	MaxPerAddr int
 	// Buffer is how many events a stream may fall behind before it is cut. One
@@ -78,7 +79,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		Token:      get("LIVE_WIRE_TOKEN", ""),
 		Origins:    origins,
 		MaxStreams: num("LIVE_WIRE_MAX_STREAMS", 2000),
-		MaxPerAddr: num("LIVE_WIRE_MAX_PER_ADDR", 8),
+		MaxPerAddr: num("LIVE_WIRE_MAX_PER_ADDR", 24),
 		Buffer:     num("LIVE_WIRE_BUFFER", 64),
 		Heartbeat:  dur("LIVE_WIRE_HEARTBEAT", 20*time.Second),
 		Life:       dur("LIVE_WIRE_STREAM_LIFE", 10*time.Minute),
@@ -87,7 +88,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		LogJSON:  jsonLogs,
 	}
 	if c.Token == "" {
-		return c, errors.New("LIVE_WIRE_TOKEN is required: it is what the clock sends with each sheet")
+		return c, errors.New("LIVE_WIRE_TOKEN is required: it is what the clock and the flows send with what they tell")
 	}
 	return c, nil
 }

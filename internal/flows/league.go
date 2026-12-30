@@ -1,10 +1,12 @@
 package flows
 
 import (
+	"context"
 	"slices"
 	"time"
 
 	"github.com/court-vision/typestry/go/backend"
+	"github.com/court-vision/typestry/go/dataplatform"
 	restate "github.com/restatedev/sdk-go"
 )
 
@@ -24,9 +26,14 @@ import (
 // and answer with when to ask again: in seconds while the league is open, and otherwise
 // in minutes. How often is the data platform's to say. A league nobody has opened yet is
 // timed by the list the calendar reads each day (Timers).
+//
+// Each answer also says which version our copy is at, and that goes to the live wire,
+// which tells the pages that show the league (Tell). It is no step of the look's: what
+// doesn't get through is told with the next look, and nothing here waits for it.
 type League struct {
 	DataPlatform *DataPlatform
-	Retry        Retry // after a look the data platform didn't answer
+	Tell         func(dataplatform.LeagueAt) // must not wait; nil: nobody is told
+	Retry        Retry                       // after a look the data platform didn't answer
 }
 
 const openKey = "open_until" // until when somebody has the league open, as the last word of it said
@@ -37,7 +44,15 @@ var LeagueHandlers = append(slices.Clone(backend.LeagueCommands), lookHandlers..
 func (l League) timer() timer { return timer{object: backend.LeagueObject, retry: l.Retry} }
 
 func (l League) looker() looker {
-	return looker{timer: l.timer(), call: l.DataPlatform.LookAtLeague, marks: true, opens: true}
+	return looker{timer: l.timer(), call: l.lookAndTell, marks: true, opens: true}
+}
+
+func (l League) lookAndTell(ctx context.Context, league string, look dataplatform.Look) (dataplatform.LookAnswer, error) {
+	answer, err := l.DataPlatform.LookAtLeague(ctx, league, look)
+	if err == nil && answer.League != nil && l.Tell != nil {
+		l.Tell(*answer.League)
+	}
+	return answer, err
 }
 
 // Definition is what the flows service serves.

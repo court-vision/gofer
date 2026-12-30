@@ -31,7 +31,12 @@ type Config struct {
 	MetricsURL      string
 	MetricsToken    string
 	// LEAGUES_IN_FLOWS: true once our copy of each fantasy league is kept (League).
-	Leagues  bool
+	Leagues bool
+	// LIVE_WIRE_URL and LIVE_WIRE_TOKEN: the live wire, which tells the open pages when a league
+	// has changed. Without both, they aren't told, and see it when they next read by themselves.
+	LiveWireURL   string
+	LiveWireToken string
+
 	LogLevel string
 	LogJSON  bool
 }
@@ -52,6 +57,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		FeaturesToken:   getenv("FEATURES_TOKEN"),
 		MetricsURL:      getenv("METRICS_URL"),
 		MetricsToken:    getenv("METRICS_TOKEN"),
+		LiveWireURL:     getenv("LIVE_WIRE_URL"),
+		LiveWireToken:   getenv("LIVE_WIRE_TOKEN"),
 	}
 	keys := strings.TrimSpace(getenv("RESTATE_IDENTITY_KEYS"))
 	if strings.EqualFold(keys, "off") {
@@ -93,7 +100,7 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	}
 	for name, raw := range map[string]string{"BACKEND_INTERNAL_URL": cfg.BackendURL, "RESTATE_ADMIN_URL": cfg.AdminURL,
 		"RESTATE_INGRESS_URL": cfg.IngressURL, "FLOWS_SELF_URL": cfg.SelfURL, "DATA_PLATFORM_URL": cfg.DataPlatformURL,
-		"FEATURES_SERVER_ENDPOINT": cfg.FeaturesURL, "METRICS_URL": cfg.MetricsURL} {
+		"FEATURES_SERVER_ENDPOINT": cfg.FeaturesURL, "METRICS_URL": cfg.MetricsURL, "LIVE_WIRE_URL": cfg.LiveWireURL} {
 		if raw == "" {
 			continue
 		}

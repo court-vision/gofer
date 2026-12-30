@@ -18,6 +18,7 @@ import (
 	"gofer/internal/flows"
 	"gofer/internal/ingress"
 	"gofer/internal/logger"
+	"gofer/internal/wire"
 	"gofer/internal/working"
 
 	"github.com/court-vision/moxie/clients/go/metrics"
@@ -37,6 +38,19 @@ func main() {
 	defer stop()
 
 	services := flows.Connect(cfg, log)
+	// The open pages hear of a league's new version off the looks' path: a look only hands it over. It goes on
+	// until the last look is done.
+	tellCtx, stopTelling := context.WithCancel(context.Background())
+	defer stopTelling()
+	switch {
+	case !cfg.Leagues:
+	case cfg.LiveWireURL != "" && cfg.LiveWireToken != "":
+		fwd := wire.NewForwarder(cfg.LiveWireURL, cfg.LiveWireToken, log)
+		go fwd.Run(tellCtx)
+		services.TellPages = fwd.OfferLeague
+	default:
+		log.Warn().Str("event", "live_wire_off").Msg("LIVE_WIRE_URL and LIVE_WIRE_TOKEN are not both set: open pages are not told when a league has changed")
+	}
 	endpoint := server.NewRestate()
 	for _, object := range services.Objects() {
 		endpoint = endpoint.Bind(object)

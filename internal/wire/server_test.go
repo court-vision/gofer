@@ -406,7 +406,7 @@ func TestConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Port != "9000" || c.MaxStreams != 2000 || c.MaxPerAddr != 8 || c.Heartbeat != 15*time.Second ||
+	if c.Port != "9000" || c.MaxStreams != 2000 || c.MaxPerAddr != 24 || c.Heartbeat != 15*time.Second ||
 		c.Life != 10*time.Minute || c.LogJSON || c.MetricsURL != "http://proxy" || c.MetricsToken != "shown" || strings.Join(c.Origins, " ") != "https://www.courtvision.dev https://preview.example" {
 		t.Fatalf("config: %+v", c)
 	}

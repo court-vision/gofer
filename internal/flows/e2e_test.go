@@ -103,7 +103,7 @@ func TestEndToEnd(t *testing.T) {
 		Bind(NewsReader{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(LateScratch{Backend: steps, Retry: retry}.Definition()).
 		Bind(Team{Backend: steps, Retry: retry}.Definition()).
-		Bind(League{DataPlatform: looks, Retry: retry}.Definition()).
+		Bind(League{DataPlatform: looks, Tell: pagesTold.tell, Retry: retry}.Definition()).
 		WithIdentityV1(identity).Handler()
 	if err != nil {
 		t.Fatal(err)
