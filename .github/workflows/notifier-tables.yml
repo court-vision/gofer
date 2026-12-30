@@ -31,7 +31,8 @@ jobs:
       NOTIFIER_TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cv
 
     steps:
-      # Each of the two by its name: called by the backend, "this repo" is the backend
+      # Each of the two by its name: called by the backend, "this repo" is the backend. This one's `main` then, on purpose: a
+      # migration goes live before anything that needs it, so it has to do for the notifier that runs now.
       - uses: actions/checkout@v4
         with:
           repository: court-vision/gofer

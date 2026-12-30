@@ -55,7 +55,11 @@ func asNotifier(t *testing.T) (*pgx.Conn, *Store) {
 	}
 	server := connect(u)
 	name := fmt.Sprintf("notifier_test_%d", rand.Uint32())
-	run(server, "CREATE DATABASE "+name+" TEMPLATE "+pgx.Identifier{strings.TrimPrefix(u.Path, "/")}.Sanitize())
+	var tables string
+	if err := server.QueryRow(ctx, "SELECT quote_ident(current_database())").Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	run(server, "CREATE DATABASE "+name+" TEMPLATE "+tables)
 	own, role := *u, *u
 	own.Path, role.Path = "/"+name, "/"+name
 	role.User = url.UserPassword(name, "a-password")
