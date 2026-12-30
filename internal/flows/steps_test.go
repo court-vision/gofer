@@ -161,7 +161,7 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	}
 	_, _ = services.Backend.AnswerLateScratch(ctx, backend.ScratchedPlayer{})
 	_, _ = services.Backend.LookAtTeam(ctx, "7", backend.LookAtTeam{})
-	if ran, err := services.Backend.RunCheckin(ctx, "31", backend.RunCheckin{}); err != nil || ran.Outcome != backend.CheckinOutcomeDone {
+	if ran, err := services.Backend.RunCheckin(ctx, "31", "r-31", backend.RunCheckin{}); err != nil || ran.Outcome != backend.CheckinOutcomeDone {
 		t.Fatalf("the check-in = %+v, %v", ran, err)
 	}
 	if _, err := services.Backend.SaveSettings(ctx, "11", backend.SaveSettings{GoodUntil: time.Now().Add(time.Minute)}); err != nil {
@@ -203,7 +203,7 @@ func TestACheckinIsMeasuredOnceWithHowItEnded(t *testing.T) {
 	platform.answers(path, http.StatusBadGateway, http.StatusNotFound, cutOff(`{"data":`), backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone},
 		http.StatusUnprocessableEntity)
 	run := func() error {
-		_, err := services.Backend.RunCheckin(t.Context(), "31", backend.RunCheckin{})
+		_, err := services.Backend.RunCheckin(t.Context(), "31", "r-31", backend.RunCheckin{})
 		return err
 	}
 	for _, missed := range []string{"down", "a build from before the route", "cut off"} {
@@ -222,8 +222,8 @@ func TestACheckinIsMeasuredOnceWithHowItEnded(t *testing.T) {
 	if !restate.IsTerminalError(refused) {
 		t.Fatalf("a refusal = %v", refused)
 	}
-	services.Backend.CheckinGivenUp(time.Now(), refused)
-	services.Backend.CheckinGivenUp(time.Now(), restate.TerminalErrorf("asked for 20 minutes: 502"))
+	services.Backend.CheckinGivenUp("r-31", time.Now(), refused)
+	services.Backend.CheckinGivenUp("r-31", time.Now(), restate.TerminalErrorf("asked for 20 minutes: 502"))
 	if got, want := runs(), []string{"dime-checkins failed: answered 422", "dime-checkins failed: no answer", "dime-checkins ok"}; !slices.Equal(got, want) {
 		t.Fatalf("measured %q, want %q", got, want)
 	}

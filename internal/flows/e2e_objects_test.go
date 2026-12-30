@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -184,6 +185,9 @@ func checkinEndToEnd(t *testing.T, fake *fakeBackend) {
 	if len(asked) != 4 || asked[0] != asked[3] || !strings.Contains(asked[3], `"reservation_id":9`) {
 		t.Fatalf("the backend was asked %q", asked)
 	}
+	if as := fake.requests(path); as[0] == "" || len(slices.Compact(as)) != 1 {
+		t.Fatalf("the calls of one check-in came as the requests %q, want one", as)
+	}
 
 	// The same command again, as the backend sends it when it doesn't know whether the first arrived
 	status, out := sendTo(t, backend.CheckinObject, key, backend.CheckinRunCommand+"/send", raw, "checkin-"+key,
@@ -208,15 +212,20 @@ func checkinEndToEnd(t *testing.T, fake *fakeBackend) {
 	}
 
 	// Only the refused one is a run that failed: the other was run to its end, and no flow but its own is answered 404
+	var said string
 	failed := func(why string) (n int) {
 		for _, p := range points() {
 			if *p.Subject == "dime-checkins" && p.Why != nil && *p.Why == why {
+				said = string(p.Detail)
 				n++
 			}
 		}
 		return n
 	}
 	waitUntil(t, "the refusal measured", func() bool { return failed("answered 422") == 1 })
+	if want := `{"request":"` + fake.requests(backend.RunCheckinPath(refused))[0] + `"}`; said != want {
+		t.Fatalf("the refused run says %s, want %s", said, want)
+	}
 	if n := failed("answered 404"); n != 0 {
 		t.Fatalf("%d failed runs measured of a check-in that was run to its end", n)
 	}

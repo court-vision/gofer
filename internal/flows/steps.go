@@ -2,6 +2,7 @@ package flows
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -54,6 +55,7 @@ type client struct {
 	job     string             // the job a call is reported as ("": it isn't)
 	clocks  bool               // the call is what a clock's beat asked for, so its success is the flows' working (Services.LastRead)
 	again   bool               // a call that fails is asked again, and isn't a run of the job: how the step ended is (toItsEnd)
+	request string             // the id its calls are sent with, all of them (toItsEnd; "": each has its own)
 }
 
 func newClient(baseURL, token string, reports *reporter.Reporter) client {
@@ -79,10 +81,11 @@ func (c client) onTheClock(job string) client {
 // toItsEnd is as for a job whose run is the whole step, however often it is asked. Calls a
 // second apart would each count as a run that failed, so that a backend that takes ten
 // seconds to come back would alert about what heals by itself. Only the call that is
-// answered is reported here, and gaveUp tells of a step that ended without one.
-func (c client) toItsEnd(job string) client {
+// answered is reported here, and gaveUp tells of a step that ended without one. All of its
+// calls go out as the one request, so its run says what to look for however it ended.
+func (c client) toItsEnd(job, request string) client {
 	c = c.as(job)
-	c.again = true
+	c.again, c.request = true, request
 	return c
 }
 
@@ -122,7 +125,7 @@ func (c client) send(ctx context.Context, limit time.Duration, route string, bod
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.Token)
-	request := uuid.NewString()
+	request := cmp.Or(c.request, uuid.NewString())
 	req.Header.Set(pipeline.CorrelationHeader, request) // which the other side logs
 	start := time.Now()
 	status, raw, err := c.do(req)
@@ -166,7 +169,7 @@ func (c client) gaveUp(start time.Time, err error) {
 	if refused := restate.AsTerminalError(err); refused != nil && refused.Code() >= 400 && refused.Code() < 500 {
 		status = int(refused.Code())
 	}
-	c.report(reporter.Run{At: start, Status: status, Err: err})
+	c.report(reporter.Run{At: start, Request: c.request, Status: status, Err: err})
 }
 
 func (c client) report(run reporter.Run) {
@@ -250,17 +253,17 @@ func (b *Backend) LookAtTeam(ctx context.Context, teamID string, heard backend.L
 // same name as the looks that start one, once, however often it is asked. The backend knows
 // every check-in it is asked for, so a 404 is a build from before this route, still
 // answering while a deploy hands over: asked again, like one that doesn't answer.
-func (b *Backend) RunCheckin(ctx context.Context, checkinID string, cmd backend.RunCheckin) (backend.CheckinAnswer, error) {
-	answer, err := post[backend.CheckinAnswer](ctx, b.toItsEnd("dime-checkins"), checkinTimeout, backend.RunCheckinPath(checkinID), cmd)
+func (b *Backend) RunCheckin(ctx context.Context, checkinID, request string, cmd backend.RunCheckin) (backend.CheckinAnswer, error) {
+	answer, err := post[backend.CheckinAnswer](ctx, b.toItsEnd("dime-checkins", request), checkinTimeout, backend.RunCheckinPath(checkinID), cmd)
 	if refused := restate.AsTerminalError(err); refused != nil && refused.Code() == http.StatusNotFound {
 		err = errors.New(refused.Error())
 	}
 	return answer, err
 }
 
-// CheckinGivenUp reports a check-in whose last call began at start and that no call ran to its end.
-func (b *Backend) CheckinGivenUp(start time.Time, err error) {
-	b.toItsEnd("dime-checkins").gaveUp(start, err)
+// CheckinGivenUp reports a check-in that no call ran to its end: the last ones began at start, and all were sent as request.
+func (b *Backend) CheckinGivenUp(request string, start time.Time, err error) {
+	b.toItsEnd("dime-checkins", request).gaveUp(start, err)
 }
 
 // SaveSettings stores what a user saved. Its caller waits a little past the time the

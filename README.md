@@ -223,7 +223,7 @@ Every call of the data-platform goes through `internal/retry` (a beat has its ow
 
 A run that exhausts its retries has failed, with the last HTTP status, and the next scheduled tick tries again from scratch.
 
-What is measured goes out in batches from a queue in memory, and nothing waits for it. While the metrics proxy is down it is kept and sent later; a restart meanwhile loses it.
+What is measured goes out in batches from a queue in memory, and nothing waits for it. While the metrics proxy is down it is kept and sent later, up to as many points as the proxy lets a service hold (5,000: about three and a half hours of a night of games). Past that the oldest runs that went well make room, and `metrics.lost` counts them: they are gone from the timeline for good. A restart meanwhile loses all of it.
 
 ## Alerting
 
@@ -665,7 +665,7 @@ the league open.
 
 Structured JSON by default (`LOG_JSON=true`). Every line carries `service=<the service>` (`clock` here), a `component` (`scheduler`, `pipeline-client`, `http-server`) and, for job output, `job=<name>`.
 
-Every run of a job, the clock's and the flows', generates a UUID `correlation_id`. It is sent to the other service as `X-Correlation-ID`, where it appears on the matching `http_request` log line, and it is in the run's point. In the clock it is attached to the pipeline-client lines too (retries included) and to `trigger_succeeded`. To follow a failure across services: take the request's id from the run on the dashboard's timeline, find it here on the `run_failed` line, which has what the error said, and grep for it in the other service's logs.
+Every run of a job, the clock's and the flows', generates a UUID `correlation_id`. It is sent to the other service as `X-Correlation-ID`, where it appears on the matching `http_request` log line, and it is in the run's point. One of Dime's check-ins is one run however often it is asked, so all of its calls are sent with the same id. In the clock it is attached to the pipeline-client lines too (retries included) and to `trigger_succeeded`. To follow a failure across services: take the request's id from the run on the dashboard's timeline, find it here on the `run_failed` line, which has what the error said, and grep for it in the other service's logs.
 
 ```json
 {"level":"info","service":"clock","component":"scheduler","job":"live-stats","time":"2026-11-01T02:15:00Z","message":"job_started"}

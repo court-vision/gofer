@@ -28,7 +28,8 @@ type fakeBackend struct {
 
 	said map[string][]any // per path: what each call in turn is answered (the last one from then on): a
 	// message, a bare answer, one cut off or late, or an HTTP code that refuses the call
-	asked map[string][]string // per path: the bodies it was sent
+	asked  map[string][]string // per path: the bodies it was sent
+	sentAs map[string][]string // per path: the request ids they came with
 }
 
 // bare is an answer sent as it is, outside the services' envelope.
@@ -56,6 +57,13 @@ func (f *fakeBackend) askedOf(path string) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.asked[path])
+}
+
+// requests are the ids that the calls to path came with.
+func (f *fakeBackend) requests(path string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.sentAs[path])
 }
 
 // say answers a scripted route, and says whether path is one.
@@ -108,7 +116,7 @@ type fakeRow struct {
 
 func newFakeBackend(token string) *fakeBackend {
 	return &fakeBackend{token: token, rows: map[string]*fakeRow{}, scripts: map[string][]string{},
-		release: make(chan struct{}), said: map[string][]any{}, asked: map[string][]string{}}
+		release: make(chan struct{}), said: map[string][]any{}, asked: map[string][]string{}, sentAs: map[string][]string{}}
 }
 
 // store puts a pending pickup in the table, as something other than its own flow would.
@@ -187,6 +195,9 @@ func answerOf(outcome backend.PickupOutcome, r *fakeRow, refusal *backend.Pickup
 }
 
 func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	f.mu.Lock()
+	f.sentAs[req.URL.Path] = append(f.sentAs[req.URL.Path], req.Header.Get("X-Correlation-ID"))
+	f.mu.Unlock()
 	if req.Header.Get("Authorization") == "Bearer "+f.token && f.say(w, req.URL.Path, req.Body) {
 		return
 	}
