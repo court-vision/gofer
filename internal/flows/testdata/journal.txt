@@ -26,8 +26,6 @@ Ask.run
   once("run")
 
 Calendar.Fire
-  case
-    restate.Run(restate.WithName("served"))
   looker.run()
   for
     restate.ObjectSend(TimersObject, list, restoreHandler).Send(restate.Void{})
