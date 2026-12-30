@@ -284,13 +284,14 @@ func (s *Server) league(w http.ResponseWriter, r *http.Request) {
 	if p.Sent > 0 {
 		pushes().OK(metrics.On("league"))
 	}
-	s.log.Info().
-		Str("event", "wire_league_published").
-		Int("league_id", int(at.LeagueID)).
-		Int("copy_version", at.Version).
-		Bool("news", p.News).
-		Int("sent", p.Sent).
-		Msg("wire_league_published")
+	if p.News { // the same version comes again every minute
+		s.log.Info().
+			Str("event", "wire_league_published").
+			Int("league_id", int(at.LeagueID)).
+			Int("copy_version", at.Version).
+			Int("sent", p.Sent).
+			Msg("wire_league_published")
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"news": p.News, "sent": p.Sent})
 }
 

@@ -33,9 +33,11 @@ const forwardTimeout = 5 * time.Second
 // which leaves a gap in the game's revisions, and whoever follows it reads it
 // again.
 //
-// Where a fantasy league stands is offered with every look at it, and sent once the
+// Where a fantasy league stands is offered with every look at it, and sent when the
 // version isn't the one the wire took last. One that did not get through is dropped:
 // the next look offers it again, seconds later while anybody has the league open.
+// The same version is sent again after a minute (sayAgain): a wire that has started
+// over holds none, and nothing else would tell it.
 //
 // The three are sent beside each other, so slow plays hold up no sheet.
 type Forwarder struct {
@@ -46,8 +48,8 @@ type Forwarder struct {
 	mu      sync.Mutex
 	pending *dataplatform.LiveSheet
 	plays   []dataplatform.PlaysChange
-	leagues map[dataplatform.LeagueID]int // the version to be told of each
-	told    map[dataplatform.LeagueID]int // the one the wire took last
+	leagues map[dataplatform.LeagueID]int  // the version to be told of each
+	told    map[dataplatform.LeagueID]told // the one the wire took last
 
 	toSheet, toPlays, toLeague *route
 }
@@ -55,6 +57,14 @@ type Forwarder struct {
 // maxQueuedPlays bounds the changes that wait for the wire: a few minutes of a
 // full night's.
 const maxQueuedPlays = 200
+
+// sayAgain is how long a version the wire took isn't sent to it again.
+const sayAgain = time.Minute
+
+type told struct {
+	version int
+	at      time.Time
+}
 
 // route is one of the wire's paths, and how sending to it is going.
 type route struct {
@@ -79,7 +89,7 @@ func NewForwarder(baseURL, token string, log zerolog.Logger) *Forwarder {
 		token:    token,
 		log:      log.With().Str("component", "live-wire").Logger(),
 		leagues:  map[dataplatform.LeagueID]int{},
-		told:     map[dataplatform.LeagueID]int{},
+		told:     map[dataplatform.LeagueID]told{},
 		toSheet:  &route{url: base + "/v1/sheet", name: "sheet", wake: make(chan struct{}, 1)},
 		toPlays:  &route{url: base + "/v1/plays", name: "plays", wake: make(chan struct{}, 1)},
 		toLeague: &route{url: base + "/v1/league", name: "league", wake: make(chan struct{}, 1)},
@@ -119,12 +129,13 @@ func (f *Forwarder) OfferPlays(answer string) {
 // OfferLeague takes the version a league is at, as a look at it says.
 func (f *Forwarder) OfferLeague(at dataplatform.LeagueAt) {
 	f.mu.Lock()
-	news := f.told[at.LeagueID] != at.Version
-	if news {
+	last := f.told[at.LeagueID]
+	due := last.version != at.Version || time.Since(last.at) >= sayAgain
+	if due {
 		f.leagues[at.LeagueID] = at.Version
 	}
 	f.mu.Unlock()
-	if news {
+	if due {
 		f.toLeague.nudge()
 	}
 }
@@ -207,7 +218,7 @@ func (f *Forwarder) sendLeagues(ctx context.Context) {
 			continue // offered again with the next look
 		}
 		f.mu.Lock()
-		f.told[id] = version
+		f.told[id] = told{version, time.Now()}
 		f.mu.Unlock()
 	}
 }

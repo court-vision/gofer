@@ -135,7 +135,7 @@ func TestALeagueReachesAnOpenStreamAndOnlyOursTellOfIt(t *testing.T) {
 	}
 }
 
-func TestALeagueIsToldOnceAndAgainOnlyIfItDidNotGetThrough(t *testing.T) {
+func TestALeagueIsToldOnceAndAgainIfItDidNotGetThroughOrAMinuteLater(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
 	status := http.StatusOK
@@ -158,7 +158,7 @@ func TestALeagueIsToldOnceAndAgainOnlyIfItDidNotGetThrough(t *testing.T) {
 		return func() bool {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			return f.told[dataplatform.LeagueID(league)] == version
+			return f.told[dataplatform.LeagueID(league)].version == version
 		}
 	}
 
@@ -183,10 +183,19 @@ func TestALeagueIsToldOnceAndAgainOnlyIfItDidNotGetThrough(t *testing.T) {
 	f.OfferLeague(at(4, 13)) // the next look
 	waitFor(t, told(4, 13))
 
+	// A minute on: a wire that has started over since holds no version
+	f.mu.Lock()
+	last := f.told[4]
+	last.at = last.at.Add(-sayAgain)
+	f.told[4] = last
+	f.mu.Unlock()
+	f.OfferLeague(at(4, 13))
+	waitFor(t, sent(5))
+
 	mu.Lock()
 	defer mu.Unlock()
 	if want := []string{`{"league_id":4,"version":12}`, `{"league_id":5,"version":1}`, `{"league_id":4,"version":13}`,
-		`{"league_id":4,"version":13}`}; !slices.Equal(got, want) {
+		`{"league_id":4,"version":13}`, `{"league_id":4,"version":13}`}; !slices.Equal(got, want) {
 		t.Fatalf("got %v", got)
 	}
 }
