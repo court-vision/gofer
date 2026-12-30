@@ -67,7 +67,7 @@ gofer/
 │   ├── task/                  # Task interface + TriggerTask (fire-and-forget POST)
 │   ├── pipeline/client.go     # HTTP client: PostEndpoint (+ retries)
 │   ├── retry/retry.go         # Exponential backoff with Retry-After support
-│   ├── reporter/reporter.go   # Async POST of each run's outcome to /v1/internal/cron/job-runs (one retry)
+│   ├── reporter/reporter.go   # How each run went, as the metric job.run, and what alerts
 │   ├── server/server.go       # GET /health (Railway healthcheck, version), GET /status and GET /working
 │   ├── ingress/               # Sends signed messages to the flows' objects: the client, and what the clock says of the night
 │   ├── notify/                # The notification service: its contract, the sender, push, email, the database and its user (role.sql)
@@ -101,13 +101,13 @@ All schedules are evaluated in **UTC** (`gocron.WithLocation(time.UTC)`). NBA ga
 | `schedule-sync` | `0 12 * * *` | daily 8:00 AM EDT (7:00 AM EST) | `Source/schedule` | Future `nba.games` rows (tip-off times, moved or postponed games) from the NBA CDN feed. An hour before `live-games`, and daily because a playoff round's games are only set days ahead. |
 | `hardware` | `*/5 * * * *` | every 5 minutes | `/hardware` of each service in `HARDWARE_SERVICES` | Has every service measure the memory and processor it takes (**Hardware**, below). Not in the registry but in [`hardware.go`](internal/jobs/hardware.go). Registered only when `METRICS_URL` and `METRICS_TOKEN` are set. |
 
-The four between `live-stats` and `hardware` are **beats** ([`tick.go`](internal/jobs/tick.go)): one signed message to the source's object, which has the data-platform read the source and passes on what changed (**The outside sources**). A beat Restate doesn't take is sent again until the job's timeout and only then reported as a failure; the read itself is reported by the flows, under the same name.
+The four between `live-stats` and `hardware` are **beats** ([`tick.go`](internal/jobs/tick.go)): one signed message to the source's object, which has the data-platform read the source and passes on what changed (**The outside sources**). A beat Restate doesn't take is sent again until the job's timeout, and only then is it one that failed (the metric `clock.beat`); the read itself is a run of the job, which the flows measure.
 
 Job-level settings that apply to all of the above:
 
 - **Singleton** — every job runs in `LimitModeReschedule`: if the previous run is still in flight, the new tick is skipped.
 - **Timeout** — a beat goes on being sent for 90 s (`availability`), 4 minutes (`news`) or an hour (the two daily ones). `live-games` and `live-stats` have none: their requests are bounded by `REQUEST_TIMEOUT` and `MAX_RETRIES`. `hardware` has 20 s, and each service it asks 10.
-- **Reporting** — after every call of `live-games`, `live-stats` and `live-plays`, `TriggerTask` POSTs a `RunReport` (`job_name`, timings, HTTP status, attempts, error, response snippet) to `/v1/internal/cron/job-runs`. The `job_name` is the registry name, which is what the data-platform dashboard keys on.
+- **Measuring** — every call of `live-games`, `live-stats` and `live-plays` is a point of the metric `job.run` ([`reporter.go`](internal/reporter/reporter.go)): the job, when it started, how long it took, the HTTP status, and the request's id. What an answer or an error said is only in the log.
 
 All of this but `hardware` lives in one file: [`internal/jobs/registry.go`](internal/jobs/registry.go). The table above is asserted by `internal/jobs/registry_test.go`, so a schedule edit has to be made in both places.
 
@@ -115,7 +115,7 @@ All of this but `hardware` lives in one file: [`internal/jobs/registry.go`](inte
 
 A service's metrics client (the repo [moxie](https://github.com/court-vision/moxie)) reads what its container takes and pushes that itself, but it has no clock. This one is it (James, 2026-12-29: "This is the type of thing it was made for"): every five minutes the clock calls `POST /hardware` on each service in `HARDWARE_SERVICES`, all at once and with `METRICS_TOKEN`, and measures its own container beside that. It keeps none of the numbers. How often is `hardwareClock` in [`hardware.go`](internal/jobs/hardware.go), and nothing else goes by it.
 
-- **A service that doesn't answer** costs the others nothing, and isn't asked twice: the next reading is five minutes off. Each ask is a point of the metric `hardware.asked`, which is a warning in the morning's email after twelve misses in a row, an hour. So these runs aren't reported to the data-platform's job runs.
+- **A service that doesn't answer** costs the others nothing, and isn't asked twice: the next reading is five minutes off. Each ask is a point of the metric `hardware.asked`, which is a warning in the morning's email after twelve misses in a row, an hour. So its runs aren't points of `job.run`.
 - **A new service** needs the route, one line with the metrics client, and a line in `HARDWARE_SERVICES`. `postgres` in it is a route of the data-platform's, which has the database read the same files.
 - **Leave out a service that sleeps when idle** (`sqlmate`), since asking would keep it awake.
 
@@ -140,12 +140,12 @@ All defined in [`internal/config/config.go`](internal/config/config.go). Duratio
 
 | Variable | Required | Default | Description |
 |---|---|---|---|
-| `DATA_PLATFORM_URL` | yes | `https://data.courtvision.dev` | Origin of the **data-platform** (named `BACKEND_URL` until 2026-12). Live stats and the plays are asked of it, and every run is reported to `$DATA_PLATFORM_URL/v1/internal/cron/job-runs`. |
+| `DATA_PLATFORM_URL` | yes | `https://data.courtvision.dev` | Origin of the **data-platform** (named `BACKEND_URL` until 2026-12). Live stats and the plays are asked of it. |
 | `PIPELINE_API_TOKEN` | yes | — | Bearer token sent on every request (`Authorization: Bearer <token>`), and the key that signs what goes to the flows. |
 | `RESTATE_INGRESS_URL` | yes | — | Restate's ingress (`http://${{restate.RAILWAY_PRIVATE_DOMAIN}}:8080`), through which the clock tells the flows where the night stands and that a source's beat has come. Missing, or not a URL, the clock doesn't start. |
 | `LIVE_WIRE_URL` | no | — | Origin of the **live wire** (see **The live wire**), on Railway's private network. Each live-stats answer's sheet is sent to `$LIVE_WIRE_URL/v1/sheet`, and what each read of the plays changed to `/v1/plays`. Unset (or no token): they go nowhere (the plays are still read, and kept). |
 | `LIVE_WIRE_TOKEN` | no | — | Bearer token for the live wire; a reference to the wire's variable of the same name. |
-| `METRICS_URL`, `METRICS_TOKEN` | no | — | The metrics proxy: its private URL, and its bearer, which every service that sends to it has. With them the clock runs `hardware`. One without the other, and the clock doesn't start. |
+| `METRICS_URL`, `METRICS_TOKEN` | no | — | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which hears how every run and every beat went: its private URL, and its bearer, which every service that sends to it has. With them the clock also runs `hardware`. Without both nothing is measured, so no job that keeps failing alerts. One without the other, and the clock doesn't start. |
 | `HARDWARE_SERVICES` | no | — | Whom `hardware` asks: `name=address`, one a line, the address being private and of the route, `features=http://${{features.RAILWAY_PRIVATE_DOMAIN}}:${{features.PORT}}/hardware`. Unset: the clock measures itself alone. |
 | `MAX_RETRIES` | no | `3` | Retries per trigger on network errors, `429`, and `5xx`. |
 | `INITIAL_BACKOFF` | no | `2s` | First retry delay. |
@@ -179,7 +179,7 @@ What the watcher asks (see **Alerting**): `200 ok` while clock runs end well, `5
 
 ### `GET /status`
 
-Scheduler uptime plus the runtime state of every registered job — `next_run` from gocron, and the last result, error, duration, total run count and the last 20 runs from the scheduler's in-memory ring buffer. State resets on restart; durable history is in the data-platform's `cron_job_runs` table.
+Scheduler uptime plus the runtime state of every registered job — `next_run` from gocron, and the last result, error, duration, total run count and the last 20 runs from the scheduler's in-memory ring buffer. State resets on restart; durable history is the metric `job.run`, which the ops dashboard draws the scheduler's timeline from.
 
 ```json
 {
@@ -221,19 +221,19 @@ Every call of the data-platform goes through `internal/retry` (a beat has its ow
 - Does **not** retry other `4xx` (bad request, bad token, unknown route)
 - Stops early if the job's context is cancelled (timeout or shutdown)
 
-A run that exhausts its retries is reported as `failure` with the last HTTP status and error, and the next scheduled tick tries again from scratch.
+A run that exhausts its retries has failed, with the last HTTP status, and the next scheduled tick tries again from scratch.
 
-The run report itself (`POST /v1/internal/cron/job-runs`) is sent asynchronously and retried once, after 2 s, on a transport error or `5xx`; a `4xx` is logged and dropped. A lost report never fails the job, but a lost *failure* report is a missed alert (see below), which is why it gets one retry.
+What is measured goes out in batches from a queue in memory, and nothing waits for it. While the metrics proxy is down it is kept and sent later, up to as many points as the proxy lets a service hold (5,000: about three and a half hours of a night of games). Past that the oldest runs that went well make room, and `metrics.lost` counts them: they are gone from the timeline for good. A restart meanwhile loses all of it.
 
 ## Alerting
 
-The clock does not alert on its own and carries no Sentry SDK. Three layers cover it:
+The clock sends no alert itself and carries no Sentry SDK. Three layers cover it:
 
-- **Job failures** are alerted by the data-platform, not here. Every run's `RunReport` lands in `nba.cron_job_runs`, and the data-platform measures it (`job.run`, in its `services/ops_checks.py`): the metrics proxy alerts on a *streak* of consecutive failures per job (thresholds are per job — e.g. nine `live-stats` failures in a row, 45 s at its 5 s tick) and again on recovery. A single failed tick is noise by design, since the next tick retries; that is why the threshold is a streak and why the reporter retries a failed report once. The alerts reach the owners by push.
+- **Job failures** alert through the metrics proxy: a *streak* of failed runs of a job (`job.run`, whose rules are in [`reporter.go`](internal/reporter/reporter.go) — e.g. nine `live-stats` failures in a row, 45 s at its 5 s tick), and again once it is over. A single failed run is noise by design, since the next one is the retry. Three beats of one source in a row that Restate didn't take alert as well (`clock.beat`, in [`tick.go`](internal/jobs/tick.go)). The alerts reach the owners by push.
 - **A crashed or restart-looping process** is caught by Railway: the project webhook (deploy failed, crashed, out of memory) posts to the data-platform's `/v1/webhooks/railway`, which alerts the owners, and the service's healthcheck path is `/health`.
-- **A hung process, stopped clocks, or a data-platform that can't take the reports** report nothing, so the [watcher](#the-watcher) asks. `GET /working` on the clock answers `503` once no run has ended well for ten minutes (something does every two minutes all day: the `availability` beat). A beat that Restate took proves nothing about the data-platform, so `flows` has a `GET /working` of its own: `503` once no source's read that a beat asked for has been reported for ten minutes. A run that a timer of the flows set off doesn't count there, so it can't cover for clocks that have stopped.
+- **A hung process or stopped clocks** measure nothing, so the [watcher](#the-watcher) asks. `GET /working` on the clock answers `503` once no run has ended well for ten minutes (something does every two minutes all day: the `availability` beat). A beat that Restate took proves nothing about the data-platform, so `flows` has a `GET /working` of its own: `503` once no source's read that a beat asked for has gone well for ten minutes. A run that a timer of the flows set off doesn't count there, so it can't cover for clocks that have stopped.
 
-For a manual look, `GET /health` says which commit is running and `GET /status` shows every job's last result, last error and next fire time. Every trigger logs a `correlation_id` that the data-platform echoes on its `http_request` line (see Logging), so a failed run can be followed into the request it made.
+For a manual look, `GET /health` says which commit is running and `GET /status` shows every job's last result, last error and next fire time. Every run has a `correlation_id` that the service it called has on its `http_request` line (see Logging), so a failed run can be followed into the request it made.
 
 ## Adding a job
 
@@ -249,7 +249,7 @@ For a manual look, `GET /health` says which commit is running and `GET /status` 
    },
    ```
 
-   A `TriggerTask` POSTs `$DATA_PLATFORM_URL` + endpoint (query strings are preserved) and reports the run under its name. For anything else, implement `task.Task` (`Name()` + `Run(ctx) error`) and pass that instead.
+   A `TriggerTask` POSTs `$DATA_PLATFORM_URL` + endpoint (query strings are preserved) and measures the run under its name. For anything else, implement `task.Task` (`Name()` + `Run(ctx) error`) and pass that instead.
 
    A job here is a clock, so it is for an outside source, and a new one is best a **beat**: a key of the flows' `Source` object (`ingress.Sources`, `sourceRuns` in [`platform.go`](internal/flows/platform.go) and the data-platform's look at it), so that a failed read is tried again and what follows from it is passed on. Work that runs at a time of its own, or after something else, isn't a job: it is a flow, or a job of the `Calendar` object, which the data-platform adds on its own side.
 
@@ -308,7 +308,7 @@ and gets:
 
 plus `retry: 2000` when it opens, a `: ping` comment every 20 s, and an end after about 10 minutes (Railway closes a request at 15), after which the browser reconnects on its own. A stream on the sheet starts again from a snapshot; one on plays gets none, and reads its games from the API again. Only the app's pages may open one (`LIVE_WIRE_ORIGINS`); a request with no `Origin` is served. A stream that falls 64 events behind is cut, and one address holds at most 8 streams. Nothing here needs a browser: `curl -N "$WIRE/v1/live/stream?topics=plays"` follows every game from a terminal.
 
-**Plays.** A live-stats answer names the games whose plays are due (`data.plays_due`: those in play, and those just over until they have been read to the end). The clock's plays reader (`internal/jobs/plays.go`) then asks the data-platform for them (`POST /v1/internal/live-plays`), beside the 5 s tick rather than in it, so a slow read of the plays holds up no stat line: one call at a time, and an ask that waits is replaced by the next one, which names every game still due. No game on, no call. Its runs are reported as `live-plays`. The answer is only what changed, each game under its next revision (`rev`), and goes to the wire in order. The wire keeps no plays: a subscriber reads the game from the API once (`GET /v1/games/{date}/{game_id}/plays`), lays each change over it by `play_id`, and reads it again when a `rev` was skipped and each time its stream comes up. No later event shows that a game's last change was missed, so the app also reads a game that has gone a minute without a push, until it has the end. The clock sends a change the wire did not get again, with the next plays or the next live run.
+**Plays.** A live-stats answer names the games whose plays are due (`data.plays_due`: those in play, and those just over until they have been read to the end). The clock's plays reader (`internal/jobs/plays.go`) then asks the data-platform for them (`POST /v1/internal/live-plays`), beside the 5 s tick rather than in it, so a slow read of the plays holds up no stat line: one call at a time, and an ask that waits is replaced by the next one, which names every game still due. No game on, no call. Its runs are those of the job `live-plays`. The answer is only what changed, each game under its next revision (`rev`), and goes to the wire in order. The wire keeps no plays: a subscriber reads the game from the API once (`GET /v1/games/{date}/{game_id}/plays`), lays each change over it by `play_id`, and reads it again when a `rev` was skipped and each time its stream comes up. No later event shows that a game's last change was missed, so the app also reads a game that has gone a minute without a push, until it has the end. The clock sends a change the wire did not get again, with the next plays or the next live run.
 
 | Wire variable | Default | Description |
 |---|---|---|
@@ -474,10 +474,10 @@ lists it, the process exits with an error and Railway starts it again.
 |---|---|---|
 | `BACKEND_INTERNAL_URL` | required | The backend's private URL (`http://${{api.RAILWAY_PRIVATE_DOMAIN}}:${{api.PORT}}`). |
 | `PIPELINE_API_TOKEN` | required | The bearer the step routes take (a reference to the api's). |
-| `DATA_PLATFORM_URL` | required | The data platform's private URL (`http://data-platform:8001`): the looks, and where every run is reported. |
+| `DATA_PLATFORM_URL` | required | The data platform's private URL (`http://data-platform:8001`): the looks. |
 | `FEATURES_SERVER_ENDPOINT` | required | The features service's private URL (the pricing engine), as the backend has it. |
 | `FEATURES_TOKEN` | required | Its bearer, as the backend has it. |
-| `METRICS_URL`, `METRICS_TOKEN` | required | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. The calendar runs its jobs, and `POST /hardware` has this service measure what it takes. |
+| `METRICS_URL`, `METRICS_TOKEN` | required | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. The calendar runs its jobs, it hears how every job went, and `POST /hardware` has this service measure what it takes. |
 | `LEAGUES_IN_FLOWS` | `false` | `true`: `League` is served (see **The leagues**). |
 | `RESTATE_ADMIN_URL` | — | Restate's admin API (`http://${{restate.RAILWAY_PRIVATE_DOMAIN}}:9070`). Unset: no registration. |
 | `RESTATE_INGRESS_URL` | the admin API's host, port 8080 | Restate's ingress, where it asks for the timers to be restored. |
@@ -586,12 +586,12 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
   another. A run the engine doesn't answer is timed again. When it published new prices, the same run has the data
   platform keep the night's: three tries, after which the failure is logged and the rerun stands, and never before
   `rest_until`, which that answer sets and the object keeps.
-- **Every run is reported** to the data platform (`/v1/internal/cron/job-runs`) under the job's name, as the
+- **Every run is measured** (`job.run`) under the job's name, as the
   clock's are: `post-game` (Night), `daily-rankings` (Morning), a calendar job's own name, `engine-rerun`,
   `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks` and `dime-checkins` (each check-in's
   run, and the looks that start them). Each call is a run, so one
   night is several of `post-game`. A check-in's run is the exception: one run, with how it ended, however often the
-  backend was asked. `success` means that the look was answered; a pipeline that failed inside it
+  backend was asked. A run that is ok means that the look was answered; a pipeline that failed inside it
   is the data platform's to alert on.
 - **A check-in** is started by a look at its team (`Team`, `Ask`, or the person), which claims it in the backend and
   hands it over. The run takes a minute or so, 6 at most. When the backend stops in the middle of it, it is asked again
@@ -632,7 +632,7 @@ data platform's own words, the object keeps it unread, and only an answer moves 
 - **Pre-game** is one job for every team. A look runs what is due, up to eight teams, and says when the next team is
   due: now, while there are more.
 - **A save** (`Account`) is tried until its caller stops waiting. Then each object whose time the settings decide hears it.
-- **Reported** as the jobs they were: `availability`, `news`, `player-profiles`, `schedule-sync`, `news-claims`,
+- **Measured** as the jobs they were: `availability`, `news`, `player-profiles`, `schedule-sync`, `news-claims`,
   `late-scratch`, `dime-checkins` (a look at a team) and `pre-game`.
 
 ### The leagues
@@ -656,16 +656,16 @@ the league open.
   once. The page waits two seconds at most, then reads ESPN itself.
 - **A league that nobody has opened yet** gets its first time from the list that is read when this service starts and once
   each day has turned (`Timers/game-nights`).
-- **Not reported** as runs of a job: an open league is asked about six times a minute. The data platform logs each league
+- **Not measured** as runs of a job: an open league is asked about six times a minute. The data platform logs each league
   it can't read.
 - **On and off**: `LEAGUES_IN_FLOWS=true` on `flows`, and nothing on any other service. Off, the times are left out, the
   backend's word is refused (it says it again a minute later), and Home reads ESPN itself.
 
 ## Logging
 
-Structured JSON by default (`LOG_JSON=true`). Every line carries `service=<the service>` (`clock` here), a `component` (`scheduler`, `pipeline-client`, `reporter`, `http-server`) and, for job output, `job=<name>`.
+Structured JSON by default (`LOG_JSON=true`). Every line carries `service=<the service>` (`clock` here), a `component` (`scheduler`, `pipeline-client`, `http-server`) and, for job output, `job=<name>`.
 
-Every call of the data-platform from the clock generates a UUID `correlation_id`. It is attached to the pipeline-client lines (retries included) and to the `trigger_succeeded` / `trigger_failed` line, and is sent to the data-platform as `X-Correlation-ID`, where it appears on the matching `http_request` log line. To follow a failure across services: find the `trigger_failed` line here, copy its `correlation_id`, and grep for it in the data-platform's logs.
+Every run of a job, the clock's and the flows', generates a UUID `correlation_id`. It is sent to the other service as `X-Correlation-ID`, where it appears on the matching `http_request` log line, and it is in the run's point. One of Dime's check-ins is one run however often it is asked, so all of its calls are sent with the same id. In the clock it is attached to the pipeline-client lines too (retries included) and to `trigger_succeeded`. To follow a failure across services: take the request's id from the run on the dashboard's timeline, find it here on the `run_failed` line, which has what the error said, and grep for it in the other service's logs.
 
 ```json
 {"level":"info","service":"clock","component":"scheduler","job":"live-stats","time":"2026-11-01T02:15:00Z","message":"job_started"}

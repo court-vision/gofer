@@ -15,6 +15,7 @@ import (
 
 	"gofer/internal/config"
 	"gofer/internal/pipeline"
+	"gofer/internal/reporter"
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
@@ -22,7 +23,7 @@ import (
 
 // TestAskCorrelationID pins the contract that makes a call traceable across
 // services: each Ask sends a fresh UUID as X-Correlation-ID, and the same id is
-// logged on the call's trigger_succeeded / trigger_failed line.
+// logged on the call's trigger_succeeded / run_failed line.
 func TestAskCorrelationID(t *testing.T) {
 	var mu sync.Mutex
 	var headers []string
@@ -55,6 +56,7 @@ func TestAskCorrelationID(t *testing.T) {
 		Endpoint: "/v1/internal/pipelines/pre-game",
 		JobName:  "pre-game",
 		Log:      log.With().Str("job", "pre-game").Logger(),
+		Reporter: reporter.New(log),
 	}
 
 	if _, err := tt.Ask(context.Background(), nil); err != nil {
@@ -78,7 +80,7 @@ func TestAskCorrelationID(t *testing.T) {
 		t.Errorf("expected a fresh correlation id per run, both were %q", headers[0])
 	}
 
-	// The trigger_* line for each run must carry the id that went out on the wire.
+	// The line for each run must carry the id that went out on the wire.
 	logged := map[string]string{} // message → correlation_id
 	sc := bufio.NewScanner(bytes.NewReader(logs.Bytes()))
 	for sc.Scan() {
@@ -90,7 +92,7 @@ func TestAskCorrelationID(t *testing.T) {
 		if err := json.Unmarshal(sc.Bytes(), &line); err != nil {
 			t.Fatalf("log line is not JSON: %s", sc.Text())
 		}
-		if line.Message == "trigger_succeeded" || line.Message == "trigger_failed" {
+		if line.Message == "trigger_succeeded" || line.Message == "run_failed" {
 			if line.Job != "pre-game" {
 				t.Errorf("%s line lost the job field: %s", line.Message, sc.Text())
 			}
@@ -100,8 +102,8 @@ func TestAskCorrelationID(t *testing.T) {
 	if got := logged["trigger_succeeded"]; got != headers[0] {
 		t.Errorf("trigger_succeeded logged correlation_id %q, request sent %q", got, headers[0])
 	}
-	if got := logged["trigger_failed"]; got != headers[1] {
-		t.Errorf("trigger_failed logged correlation_id %q, request sent %q", got, headers[1])
+	if got := logged["run_failed"]; got != headers[1] {
+		t.Errorf("run_failed logged correlation_id %q, request sent %q", got, headers[1])
 	}
 }
 

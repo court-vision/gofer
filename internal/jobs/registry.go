@@ -91,7 +91,7 @@ func RegisterAll(client *pipeline.Client, flows *ingress.Client, live func(answe
 			Schedule:  schedule,
 			Singleton: true,
 			Timeout:   timeout,
-			Task:      sourceTick{flows: flows, source: source, name: name, rep: rep, log: log.With().Str("job", name).Logger()},
+			Task:      sourceTick{flows: flows, source: source, log: log.With().Str("job", name).Logger()},
 		}
 	}
 

@@ -28,7 +28,7 @@ func jobDone(did string, in time.Duration) bare {
 }
 
 // The metrics proxy's jobs get their times from its own list, and run like any job of the calendar.
-func metricsEndToEnd(t *testing.T, proxy, platform *fakeBackend) {
+func metricsEndToEnd(t *testing.T, proxy *fakeBackend) {
 	cleanUp, morning, silence := metrics.RunJobPath(cleanUpJob), metrics.RunJobPath(warningsJob), metrics.RunJobPath(silenceJob)
 	proxy.answers(cleanUp, http.StatusBadGateway, jobDone("1 day gone", 24*time.Hour))
 	proxy.answers(morning, jobDone("nothing to send", 24*time.Hour))
@@ -56,5 +56,4 @@ func metricsEndToEnd(t *testing.T, proxy, platform *fakeBackend) {
 	if sent := len(proxy.askedOf(morning)); sent != 0 {
 		t.Fatalf("the morning's email was asked for %d times before its hour", sent)
 	}
-	waitUntil(t, "the clean-up reported under its own name", func() bool { return reported(t, platform)[cleanUpJob] == "success 200" })
 }
