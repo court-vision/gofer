@@ -89,3 +89,17 @@ func TestConfigLeagues(t *testing.T) {
 		t.Error("neither true nor false accepted")
 	}
 }
+
+// The live wire is optional: without it the open pages see a change when they next read.
+func TestConfigLiveWire(t *testing.T) {
+	if cfg, err := LoadConfig(env(nil)); err != nil || cfg.LiveWireURL != "" || cfg.LiveWireToken != "" {
+		t.Errorf("unset: %q, %v", cfg.LiveWireURL, err)
+	}
+	set := map[string]string{"LIVE_WIRE_URL": "http://wire:8083", "LIVE_WIRE_TOKEN": "shown"}
+	if cfg, err := LoadConfig(env(set)); err != nil || cfg.LiveWireURL != "http://wire:8083" || cfg.LiveWireToken != "shown" {
+		t.Errorf("set: %q, %v", cfg.LiveWireURL, err)
+	}
+	if _, err := LoadConfig(env(map[string]string{"LIVE_WIRE_URL": "wire"})); err == nil {
+		t.Error("an address that is none was taken")
+	}
+}

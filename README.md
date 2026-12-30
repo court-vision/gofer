@@ -273,16 +273,18 @@ The `clock` service, built from `Dockerfile.clock` (`RAILWAY_DOCKERFILE_PATH`), 
 
 ## The live wire
 
-The live wire streams live stats and plays to the browsers that have the app open, as server-sent events. It is a small pub/sub: the clock publishes, a stream subscribes to topics, and the wire sends each event to the streams that take it. It is its own binary (`cmd/live-wire`, code in `internal/wire`) and Railway service, so the clock never holds browser connections.
+The live wire streams live stats and plays to the browsers that have the app open, and tells them when a fantasy league has changed, as server-sent events. It is a small pub/sub: the clock and the flows publish, a stream subscribes to topics, and the wire sends each event to the streams that take it. It is its own binary (`cmd/live-wire`, code in `internal/wire`) and Railway service, so the clock never holds browser connections.
 
 ```
  live-stats tick (5 s)  ──► data-platform run ──answer carries the sheet──► clock
                                                                               │ POST /v1/sheet (private network, token)
                                                                               ▼
-                                         browsers ◄── GET /v1/live/stream ── live wire (holds the night's last sheet)
-                                                                              ▲
-                                                                              │ POST /v1/plays
- its answer names the games due ──► data-platform reads their plays ──what changed──► clock
+                                         browsers ◄── GET /v1/live/stream ── live wire (holds the night's last sheet,
+                                                                              ▲   ▲   and each league's version)
+                                                                              │   │ POST /v1/plays
+ its answer names the games due ──► data-platform reads their plays ──what changed─┼──► clock
+                                                                              │ POST /v1/league
+ a look at a league ──► data-platform asks ESPN ──the version our copy is at──► flows
 ```
 
 The sheet is the data-platform's, and so are its types: they come from that service's contract in [typestry](https://github.com/court-vision/typestry), in Go here and in TypeScript in the browser. A field the data-platform adds goes out once the clock and the wire run a build that knows it.
@@ -296,6 +298,7 @@ A stream (`GET /v1/live/stream?topics=`, public, read only: the same data the AP
 | `sheet` (also when none is named) | `snapshot`, `lines`, `final` |
 | `plays` | `plays`, for every game |
 | `plays:<game id>` | `plays`, for that game |
+| `league:<id>` | `league` and `league_held`, for that fantasy league (`usr.leagues.id`) |
 
 and gets:
 
@@ -305,32 +308,36 @@ and gets:
 | `lines` | after a run that changed something | the same shape, only the games and lines that changed (whole) |
 | `final` | a game whose status went to 3 on that run | the same shape, only that game |
 | `plays` | after a read of a game's plays that found something new | one game's change (`PlaysChange`): `game_id`, `game_date`, `rev`, `final`, `plays` (new or corrected, whole), `gone` (the ones the NBA took back) |
+| `league` | our copy of the league is at another version than the wire last heard | `LeagueAt`: `league_id`, `version` |
+| `league_held` | on connect, for each league the stream follows whose version the wire holds | the same |
 
-plus `retry: 2000` when it opens, a `: ping` comment every 20 s, and an end after about 10 minutes (Railway closes a request at 15), after which the browser reconnects on its own. A stream on the sheet starts again from a snapshot; one on plays gets none, and reads its games from the API again. Only the app's pages may open one (`LIVE_WIRE_ORIGINS`); a request with no `Origin` is served. A stream that falls 64 events behind is cut, and one address holds at most 8 streams. Nothing here needs a browser: `curl -N "$WIRE/v1/live/stream?topics=plays"` follows every game from a terminal.
+plus `retry: 2000` when it opens, a `: ping` comment every 20 s, and an end after about 10 minutes (Railway closes a request at 15), after which the browser reconnects on its own. A stream on the sheet starts again from a snapshot; one on plays gets none, and reads its games from the API again. Only the app's pages may open one (`LIVE_WIRE_ORIGINS`); a request with no `Origin` is served. A stream that falls 64 events behind is cut, and one address holds at most 24 streams (a tab has up to three). Nothing here needs a browser: `curl -N "$WIRE/v1/live/stream?topics=plays"` follows every game from a terminal.
 
 **Plays.** A live-stats answer names the games whose plays are due (`data.plays_due`: those in play, and those just over until they have been read to the end). The clock's plays reader (`internal/jobs/plays.go`) then asks the data-platform for them (`POST /v1/internal/live-plays`), beside the 5 s tick rather than in it, so a slow read of the plays holds up no stat line: one call at a time, and an ask that waits is replaced by the next one, which names every game still due. No game on, no call. Its runs are those of the job `live-plays`. The answer is only what changed, each game under its next revision (`rev`), and goes to the wire in order. The wire keeps no plays: a subscriber reads the game from the API once (`GET /v1/games/{date}/{game_id}/plays`), lays each change over it by `play_id`, and reads it again when a `rev` was skipped and each time its stream comes up. No later event shows that a game's last change was missed, so the app also reads a game that has gone a minute without a push, until it has the end. The clock sends a change the wire did not get again, with the next plays or the next live run.
 
+**Leagues.** Each look at a fantasy league (the `League` object, every ten seconds while somebody has it open) answers with the version our copy of it is at, and the flows send the wire a version it hasn't taken yet, and the same one again once a minute, for a wire that has started over. That is the whole message: the wire is public, so it carries a league's id and a number and nothing of the league, and the browser reads the league's pages from the API again. A version is a state, not a change, so none is queued: one that did not get through goes with the next look. `league` is news and `league_held` is not, except to a browser that knew another version, which has missed some. Without `LIVE_WIRE_URL` and `LIVE_WIRE_TOKEN` on `flows` nothing is sent, and the pages see a change when they next read by themselves.
+
 | Wire variable | Default | Description |
 |---|---|---|
-| `LIVE_WIRE_TOKEN` | required | What the clock sends with each sheet and each batch of plays. |
+| `LIVE_WIRE_TOKEN` | required | What the clock and the flows send with what they tell. |
 | `PORT` | `8083` | Railway injects it. |
 | `LIVE_WIRE_ORIGINS` | `https://www.courtvision.dev,https://courtvision.dev,http://localhost:3000` | Pages allowed to open a stream. |
-| `LIVE_WIRE_MAX_STREAMS` / `LIVE_WIRE_MAX_PER_ADDR` | `2000` / `8` | Caps (503 / 429 past them, with `Retry-After`). Each tab a full wire turns away is logged as `wire_full`. |
+| `LIVE_WIRE_MAX_STREAMS` / `LIVE_WIRE_MAX_PER_ADDR` | `2000` / `24` | Caps (503 / 429 past them, with `Retry-After`). Each tab a full wire turns away is logged as `wire_full`. |
 | `LIVE_WIRE_BUFFER` | `64` | Events a stream may fall behind before it is cut. |
 | `LIVE_WIRE_HEARTBEAT` / `LIVE_WIRE_STREAM_LIFE` | `20s` / `10m` | |
 | `METRICS_URL`, `METRICS_TOKEN` | — | The metrics proxy ([moxie](https://github.com/court-vision/moxie)): its private URL, and its bearer. Without both, nothing is measured. |
 
-The wire also serves `GET /health` and `GET /status` (streams, sheets taken, the held sheet), and logs one `wire_published` line per sheet (`kind`, what changed, `finals`, `streams`, `bytes`, `lag_ms` from the sheet's newest write to its arrival) and one `wire_plays_published` per batch of plays (`changes`, `plays`, `sent`, `bytes`). The clock logs `live_wire_forward_failed` when a sheet or the plays (`what`) do not get through, and `live_wire_answer_unread` when an answer can't be read.
+The wire also serves `GET /health` and `GET /status` (streams, sheets taken, the held sheet, how many leagues' versions), and logs one `wire_published` line per sheet (`kind`, what changed, `finals`, `streams`, `bytes`, `lag_ms` from the sheet's newest write to its arrival) and one `wire_plays_published` per batch of plays (`changes`, `plays`, `sent`, `bytes`), and one `wire_league_published` per new version of a league (`league_id`, `copy_version`, `sent`). The clock and the flows log `live_wire_forward_failed` when a sheet, the plays or a league (`what`) do not get through, and `live_wire_answer_unread` when an answer can't be read.
 
 **What it measures**, by [moxie's Go client](https://github.com/court-vision/moxie/tree/main/clients/go), which is in `cmd/notifier` too:
 
 | Metric | One point for | Its value |
 |---|---|---|
 | `api.request` | each request, by route. A stream's counts as its first bytes go out | how long the answer took |
-| `wire.push` | a sheet (`sheet`) or a game's plays (`plays`) that went to at least one stream | how old the change was: since the sheet's newest write, or since its latest play happened. A correction of an old play isn't one |
-| `wire.stream` | a stream, as it ends, by the kinds of topics it was on (`sheet`, `plays`, `game`). The label `end` says why: `left`, `life`, `behind` or `closing` | how long it was open |
+| `wire.push` | a sheet (`sheet`) or a game's plays (`plays`) that went to at least one stream | how old the change was: since the sheet's newest write, or since its latest play happened. A correction of an old play isn't one. A fantasy league's new version (`league`) has no value |
+| `wire.stream` | a stream, as it ends, by the kinds of topics it was on (`sheet`, `plays`, `game`, `league`). The label `end` says why: `left`, `life`, `behind` or `closing` | how long it was open |
 
-Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-wire`, `LIVE_WIRE_TOKEN` set, a public domain; on the clock's service, `LIVE_WIRE_URL` (the wire's private URL, `http://<service>.railway.internal:<port>`) and `LIVE_WIRE_TOKEN` (a reference to the wire's). Run it locally with `LIVE_WIRE_TOKEN=dev go run ./cmd/live-wire`.
+Railway: a service from this repo with `RAILWAY_DOCKERFILE_PATH=Dockerfile.live-wire`, `LIVE_WIRE_TOKEN` set, a public domain; on the clock's service and on `flows`, `LIVE_WIRE_URL` (the wire's private URL, `http://<service>.railway.internal:<port>`) and `LIVE_WIRE_TOKEN` (a reference to the wire's). Run it locally with `LIVE_WIRE_TOKEN=dev go run ./cmd/live-wire`.
 
 ## The notifier
 
@@ -479,6 +486,7 @@ lists it, the process exits with an error and Railway starts it again.
 | `FEATURES_TOKEN` | required | Its bearer, as the backend has it. |
 | `METRICS_URL`, `METRICS_TOKEN` | required | The metrics proxy (the repo [moxie](https://github.com/court-vision/moxie)), which has no clock of its own: its private URL, and its bearer. The calendar runs its jobs, it hears how every job went, and `POST /hardware` has this service measure what it takes. |
 | `LEAGUES_IN_FLOWS` | `false` | `true`: `League` is served (see **The leagues**). |
+| `LIVE_WIRE_URL`, `LIVE_WIRE_TOKEN` | — | The live wire's private URL and a reference to its token: it tells the open pages when a league has changed. Without both, they aren't told, and `live_wire_off` is logged as the service starts. |
 | `RESTATE_ADMIN_URL` | — | Restate's admin API (`http://${{restate.RAILWAY_PRIVATE_DOMAIN}}:9070`). Unset: no registration. |
 | `RESTATE_INGRESS_URL` | the admin API's host, port 8080 | Restate's ingress, where it asks for the timers to be restored. |
 | `FLOWS_SELF_URL` | `http://$RAILWAY_PRIVATE_DOMAIN:$PORT` | This service, as Restate reaches it. |
@@ -638,9 +646,10 @@ data platform's own words, the object keeps it unread, and only an answer moves 
 ### The leagues
 
 ```
- somebody opens a team's page ──► backend ── open, good for 3 min ──► League/{id} ── a look, with the mark ──► data platform
+ somebody opens a team's page ──► backend ── open, good for 6 min ──► League/{id} ── a look, with the mark ──► data platform
                                   (once a minute while they do)           │           POST /v1/internal/flows/leagues/{league}/look
-                                                                          └─ again in 10 s, or in 15 min once nobody has it open
+                                                                          ├─ again in 10 s, or in 15 min once nobody has it open
+                                                                          └─ a new version of our copy ──► live wire ──► the open pages
 
  Home, when the copy is more than a few seconds old ──► backend ── refresh, and waits ──► League/{id} ── a look, now ──► data platform
 ```
@@ -654,6 +663,8 @@ the league open.
 - **A page that draws from the copy** makes sure of it first (`refresh`). Its look takes the place of the one the league was
   waiting for, asks ESPN only about what the page needs, and leaves the days after the next to another, which is due at
   once. The page waits two seconds at most, then reads ESPN itself.
+- **The pages that show it** hear of a new version of the copy from the live wire (see **The live wire**), and read the
+  league again. Handing it over is part of the look's one call and no step of the handler's.
 - **A league that nobody has opened yet** gets its first time from the list that is read when this service starts and once
   each day has turned (`Timers/game-nights`).
 - **Not measured** as runs of a job: an open league is asked about six times a minute. The data platform logs each league

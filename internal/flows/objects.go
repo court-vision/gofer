@@ -47,6 +47,8 @@ type Services struct {
 	Features     *Features
 	Metrics      *Metrics
 	Leagues      bool // LEAGUES_IN_FLOWS: our copy of each fantasy league is kept
+	// TellPages takes the version each league is at, for the pages that show it (League.Tell).
+	TellPages func(dataplatform.LeagueAt)
 
 	// LastRead is when an outside source was last read (zero: not yet), which goes on every
 	// few minutes, day and night.
@@ -86,7 +88,7 @@ func (s Services) Objects() []restate.ServiceDefinition {
 		Timers{Backend: s.Backend, DataPlatform: s.DataPlatform, Metrics: s.Metrics, Leagues: s.Leagues}.Definition(),
 	}
 	if s.Leagues {
-		objects = append(objects, League{DataPlatform: s.DataPlatform}.Definition())
+		objects = append(objects, League{DataPlatform: s.DataPlatform, Tell: s.TellPages}.Definition())
 	}
 	return objects
 }

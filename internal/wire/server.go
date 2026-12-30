@@ -30,6 +30,7 @@ const writeWait = 30 * time.Second
 //	                      ?topics= it asks for (Topics)
 //	POST /v1/sheet        a live run's sheet, from the clock (Bearer token)
 //	POST /v1/plays        what a read of the plays changed, from the clock too
+//	POST /v1/league       the version our copy of a fantasy league is at, from the flows
 //	GET  /health          up
 //	GET  /status          the hub: streams, sheets taken, the held sheet
 type Server struct {
@@ -94,6 +95,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /v1/live/stream", s.stream)
 	mux.HandleFunc("POST /v1/sheet", s.sheet)
 	mux.HandleFunc("POST /v1/plays", s.plays)
+	mux.HandleFunc("POST /v1/league", s.league)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -213,9 +215,9 @@ func (s *Server) streamLife() time.Duration {
 	return s.life - time.Duration(rand.Int64N(tenth))
 }
 
-// fromClock reads a body only the clock may send. False: the request has been
-// refused, and answered.
-func (s *Server) fromClock(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+// fromOurs reads a body that only the clock and the flows may send. False: the request
+// has been refused, and answered.
+func (s *Server) fromOurs(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	auth, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || subtle.ConstantTimeCompare([]byte(auth), s.token) != 1 {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -232,7 +234,7 @@ func (s *Server) fromClock(w http.ResponseWriter, r *http.Request) ([]byte, bool
 // plays takes what a read of the plays changed from the clock and sends each
 // change to the streams that take its game.
 func (s *Server) plays(w http.ResponseWriter, r *http.Request) {
-	body, ok := s.fromClock(w, r)
+	body, ok := s.fromOurs(w, r)
 	if !ok {
 		return
 	}
@@ -262,10 +264,41 @@ func (s *Server) plays(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"changes": len(changes), "sent": p.Sent})
 }
 
+// league takes the version a fantasy league is at from the flows, and tells the streams
+// that follow it.
+func (s *Server) league(w http.ResponseWriter, r *http.Request) {
+	body, ok := s.fromOurs(w, r)
+	if !ok {
+		return
+	}
+	at, err := ParseLeague(body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	p, err := s.hub.PublishLeague(at)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
+	if p.Sent > 0 {
+		pushes().OK(metrics.On("league"))
+	}
+	if p.News { // the same version comes again every minute
+		s.log.Info().
+			Str("event", "wire_league_published").
+			Int("league_id", int(at.LeagueID)).
+			Int("copy_version", at.Version).
+			Int("sent", p.Sent).
+			Msg("wire_league_published")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"news": p.News, "sent": p.Sent})
+}
+
 // sheet takes a live run's sheet from the clock and sends each stream what
 // it changed.
 func (s *Server) sheet(w http.ResponseWriter, r *http.Request) {
-	body, ok := s.fromClock(w, r)
+	body, ok := s.fromOurs(w, r)
 	if !ok {
 		return
 	}
