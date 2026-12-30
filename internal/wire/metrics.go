@@ -17,7 +17,7 @@ var (
 	pushes = sync.OnceValue(func() *metrics.Metric {
 		return metrics.New(metrics.Spec{
 			Name: "wire.push", Subject: "topic", Unit: "ms",
-			About: "A change sent to the open tabs. Its value is how old it was by then: a sheet since the newest row on it was stored, a play since it happened on the court",
+			About: "A change sent to the open tabs. Its value is how old it was by then: a sheet since the newest row on it was stored, a play since it happened on the court. A fantasy league's new version has none",
 		})
 	})
 	streams = sync.OnceValue(func() *metrics.Metric {
@@ -46,14 +46,15 @@ func streamed(topics Topics, open time.Duration, end string) {
 	streams().OK(more...)
 }
 
-// String says which kinds of topics these are, never which game: "sheet", "plays"
-// (every game's), "game" (some games'), or several with a + between.
+// String says which kinds of topics these are, never which game or league: "sheet", "plays"
+// (every game's), "game" (some games'), "league" (some fantasy leagues), or several
+// with a + between.
 func (t Topics) String() string {
 	var kinds []string
 	for _, kind := range []struct {
 		name string
 		has  bool
-	}{{"sheet", t.Sheet}, {"plays", t.Plays}, {"game", len(t.Games) > 0}} {
+	}{{"sheet", t.Sheet}, {"plays", t.Plays}, {"game", len(t.Games) > 0}, {"league", len(t.Leagues) > 0}} {
 		if kind.has {
 			kinds = append(kinds, kind.name)
 		}

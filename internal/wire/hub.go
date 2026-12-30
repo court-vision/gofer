@@ -11,15 +11,16 @@ import (
 	"github.com/court-vision/typestry/go/dataplatform"
 )
 
-// Hub holds the night's sheet and every open stream, and sends each stream
-// what a new sheet changed. One process holds them all, so nothing between
+// Hub holds the night's sheet, the version each fantasy league is at and every open
+// stream, and sends each stream what a new sheet, a play or a league's new version changed. One process holds them all, so nothing between
 // processes is needed.
 type Hub struct {
 	mu       sync.Mutex
 	sheet    *dataplatform.LiveSheet
 	snapshot []byte // the held sheet as JSON: a snapshot's data
 	received time.Time
-	seq      uint64 // the last event id sent
+	leagues  map[dataplatform.LeagueID]int // the version each one was last said to be at
+	seq      uint64                        // the last event id sent
 	streams  map[*stream]struct{}
 	perAddr  map[string]int
 	closed   bool // CloseAll ran: the wire is shutting down and takes no stream
@@ -56,6 +57,7 @@ var (
 // reconnects and starts again from a snapshot).
 func NewHub(maxStreams, maxPerAddr, buffer int) *Hub {
 	return &Hub{
+		leagues:    make(map[dataplatform.LeagueID]int),
 		streams:    make(map[*stream]struct{}),
 		perAddr:    make(map[string]int),
 		maxStreams: maxStreams,
@@ -79,8 +81,9 @@ func frame(id uint64, event string, data []byte) []byte {
 }
 
 // join opens a stream for addr on topics. For one that takes the sheet the first
-// frame is the held one, when there is one, taken with the stream's place in the
-// same step so no event falls between them.
+// frame is the held one, when there is one, and then comes where each league it
+// follows stands: taken with the stream's place in the same step, so no event falls
+// between them.
 func (h *Hub) join(addr string, topics Topics) (*stream, []byte, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -100,7 +103,7 @@ func (h *Hub) join(addr string, topics Topics) (*stream, []byte, error) {
 	if topics.Sheet && h.snapshot != nil {
 		first = frame(h.seq, "snapshot", h.snapshot)
 	}
-	return st, first, nil
+	return st, append(first, h.heldLeagues(topics)...), nil
 }
 
 // leave closes a stream's place (the browser went, or the stream ran its time).
@@ -247,7 +250,8 @@ type Status struct {
 	Streams   int          `json:"streams"`
 	Addresses int          `json:"addresses"`
 	Published uint64       `json:"published"`
-	Plays     uint64       `json:"plays"` // changes to a game's plays taken
+	Plays     uint64       `json:"plays"`   // changes to a game's plays taken
+	Leagues   int          `json:"leagues"` // fantasy leagues whose version is held
 	Dropped   uint64       `json:"dropped"`
 	Sheet     *SheetStatus `json:"sheet"`
 }
@@ -265,7 +269,7 @@ type SheetStatus struct {
 func (h *Hub) Status() Status {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	st := Status{Streams: len(h.streams), Addresses: len(h.perAddr), Published: h.published, Plays: h.plays, Dropped: h.dropped}
+	st := Status{Streams: len(h.streams), Addresses: len(h.perAddr), Published: h.published, Plays: h.plays, Leagues: len(h.leagues), Dropped: h.dropped}
 	if h.sheet != nil {
 		st.Sheet = &SheetStatus{
 			GameDate: h.sheet.GameDate, WrittenAt: h.sheet.WrittenAt, ReceivedAt: h.received,

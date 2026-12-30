@@ -5,7 +5,9 @@ package flows
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +16,29 @@ import (
 
 	"gofer/internal/ingress"
 )
+
+// pagesTold is what the live wire would have been handed, in this run of the test.
+var pagesTold *told
+
+type told struct {
+	mu       sync.Mutex
+	versions map[dataplatform.LeagueID][]int
+}
+
+func (l *told) tell(at dataplatform.LeagueAt) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.versions == nil {
+		l.versions = map[dataplatform.LeagueID][]int{}
+	}
+	l.versions[at.LeagueID] = append(l.versions[at.LeagueID], at.Version)
+}
+
+func (l *told) of(league dataplatform.LeagueID) []int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.versions[league])
+}
 
 func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	key := newID()
@@ -25,7 +50,7 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	}
 
 	// A word that was long in coming: one look, and the next is a while off
-	platform.answers(path, dataplatform.LookAnswer{Did: "version 1", DueAt: soon(time.Hour), Mark: text("m1")})
+	platform.answers(path, dataplatform.LookAnswer{Did: "version 1", DueAt: soon(time.Hour), Mark: text("m1"), League: &dataplatform.LeagueAt{LeagueID: 4, Version: 1}})
 	open(time.Now().Add(-time.Second))
 	waitUntil(t, "timed for an hour from now", func() bool { s := state(); return s["mark"] == `"m1"` && dueIn(s) > 50*time.Minute })
 	if got := looks(); len(got) != 1 || got[0].Mark != nil {
@@ -35,7 +60,7 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	// Somebody opens it: a look now, and as soon again as the data platform says
 	until := time.Now().UTC().Add(time.Minute).Truncate(time.Millisecond)
 	platform.answers(path, dataplatform.LookAnswer{Did: "nothing has changed", DueAt: soon(time.Second)}, http.StatusBadGateway,
-		dataplatform.LookAnswer{Did: "version 2", DueAt: soon(2 * time.Second), Mark: text("m2")},
+		dataplatform.LookAnswer{Did: "version 2", DueAt: soon(2 * time.Second), Mark: text("m2"), League: &dataplatform.LeagueAt{LeagueID: 4, Version: 2}},
 		dataplatform.LookAnswer{Did: "nothing has changed", DueAt: soon(time.Hour)})
 	if told := open(until); told.DueAt == nil || time.Since(*told.DueAt) > 10*time.Second {
 		t.Fatalf("told = %+v", told)
@@ -55,6 +80,10 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	time.Sleep(time.Second)
 	if n := len(looks()); n != 4 {
 		t.Fatalf("%d looks", n)
+	}
+	// Whoever tells the pages heard of each answer that named a version, once: a replay tells nobody again
+	if got := pagesTold.of(4); !slices.Equal(got, []int{1, 2}) {
+		t.Fatalf("told of %v", got)
 	}
 
 	// A look an operator cancels leaves the league stopped. The next word times it again, though the last still holds
@@ -105,10 +134,11 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	if told := refresh(time.Now(), until); told.DueAt != nil {
 		t.Fatalf("told = %+v", told)
 	}
-	// (a second from then at the most, so its time can be here by now: that it is held says it is timed)
-	if s := state(); s["missed"] != "1" || s["mark"] != `"m2"` || s["timer"] == "" || dueIn(s) > time.Minute {
-		t.Fatalf("held = %+v", s)
-	}
+	// (what is held says when in whole seconds, so a retry a second away can read as due already)
+	waitUntil(t, "timed again after the miss", func() bool {
+		s := state()
+		return s["missed"] != "" && s["mark"] == `"m2"` && s["timer"] != "" && dueIn(s) < time.Minute
+	})
 	// One an operator cancels stops the league, as a cancelled fire does: it had taken the place of the look
 	// held, so nothing still fires. The next page's look starts it again
 	hang, answer = held(t)

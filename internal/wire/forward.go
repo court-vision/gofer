@@ -21,9 +21,9 @@ import (
 // private network, a few milliseconds when well).
 const forwardTimeout = 5 * time.Second
 
-// Forwarder runs in the clock: it takes each answer that has something for the
-// wire, keeps what is to be sent, and sends it on. The jobs never wait for the
-// wire: the Offers only hold it, and Run sends it.
+// Forwarder runs in the clock and in the flows: it takes each answer that has
+// something for the wire, keeps what is to be sent, and sends it on. Who offers never
+// waits for the wire: the Offers only hold it, and Run sends it.
 //
 // The sheet is the whole night, so when the wire is slow or down a newer one
 // replaces one not yet sent, and the next run's answer brings the night again.
@@ -31,7 +31,15 @@ const forwardTimeout = 5 * time.Second
 // through goes again with the next plays or the next live run (a change already
 // taken is ignored by its revision). The queue is bounded: past it the oldest go,
 // which leaves a gap in the game's revisions, and whoever follows it reads it
-// again. The two are sent beside each other, so slow plays hold up no sheet.
+// again.
+//
+// Where a fantasy league stands is offered with every look at it, and sent when the
+// version isn't the one the wire took last. One that did not get through is dropped:
+// the next look offers it again, seconds later while anybody has the league open.
+// The same version is sent again after a minute (sayAgain): a wire that has started
+// over holds none, and nothing else would tell it.
+//
+// The three are sent beside each other, so slow plays hold up no sheet.
 type Forwarder struct {
 	client *http.Client
 	token  string
@@ -40,13 +48,23 @@ type Forwarder struct {
 	mu      sync.Mutex
 	pending *dataplatform.LiveSheet
 	plays   []dataplatform.PlaysChange
+	leagues map[dataplatform.LeagueID]int  // the version to be told of each
+	told    map[dataplatform.LeagueID]told // the one the wire took last
 
-	toSheet, toPlays *route
+	toSheet, toPlays, toLeague *route
 }
 
 // maxQueuedPlays bounds the changes that wait for the wire: a few minutes of a
 // full night's.
 const maxQueuedPlays = 200
+
+// sayAgain is how long a version the wire took isn't sent to it again.
+const sayAgain = time.Minute
+
+type told struct {
+	version int
+	at      time.Time
+}
 
 // route is one of the wire's paths, and how sending to it is going.
 type route struct {
@@ -63,15 +81,18 @@ func (r *route) nudge() {
 	}
 }
 
-// NewForwarder sends to baseURL's POST /v1/sheet and POST /v1/plays with token.
+// NewForwarder sends to baseURL's POST /v1/sheet, /v1/plays and /v1/league with token.
 func NewForwarder(baseURL, token string, log zerolog.Logger) *Forwarder {
 	base := strings.TrimRight(baseURL, "/")
 	return &Forwarder{
-		client:  &http.Client{Timeout: forwardTimeout},
-		token:   token,
-		log:     log.With().Str("component", "live-wire").Logger(),
-		toSheet: &route{url: base + "/v1/sheet", name: "sheet", wake: make(chan struct{}, 1)},
-		toPlays: &route{url: base + "/v1/plays", name: "plays", wake: make(chan struct{}, 1)},
+		client:   &http.Client{Timeout: forwardTimeout},
+		token:    token,
+		log:      log.With().Str("component", "live-wire").Logger(),
+		leagues:  map[dataplatform.LeagueID]int{},
+		told:     map[dataplatform.LeagueID]told{},
+		toSheet:  &route{url: base + "/v1/sheet", name: "sheet", wake: make(chan struct{}, 1)},
+		toPlays:  &route{url: base + "/v1/plays", name: "plays", wake: make(chan struct{}, 1)},
+		toLeague: &route{url: base + "/v1/league", name: "league", wake: make(chan struct{}, 1)},
 	}
 }
 
@@ -105,6 +126,22 @@ func (f *Forwarder) OfferPlays(answer string) {
 	f.toPlays.nudge()
 }
 
+// OfferLeague takes the version a league is at, as a look at it says.
+func (f *Forwarder) OfferLeague(at dataplatform.LeagueAt) {
+	f.mu.Lock()
+	last := f.told[at.LeagueID]
+	due := last.version != at.Version || time.Since(last.at) >= sayAgain
+	if due {
+		f.leagues[at.LeagueID] = at.Version
+	} else {
+		delete(f.leagues, at.LeagueID) // back at what the wire has: whatever waits is no longer so
+	}
+	f.mu.Unlock()
+	if due {
+		f.toLeague.nudge()
+	}
+}
+
 func (f *Forwarder) read(answer string, into any) bool {
 	if err := json.Unmarshal([]byte(answer), into); err != nil {
 		f.log.Warn().Err(err).Str("event", "live_wire_answer_unread").Msg("live_wire_answer_unread")
@@ -123,10 +160,11 @@ func (f *Forwarder) queue(changes []dataplatform.PlaysChange) {
 
 // Run sends what is offered until ctx ends.
 func (f *Forwarder) Run(ctx context.Context) {
-	var both sync.WaitGroup
-	both.Go(func() { f.on(ctx, f.toSheet, f.sendSheet) })
-	both.Go(func() { f.on(ctx, f.toPlays, f.sendPlays) })
-	both.Wait()
+	var all sync.WaitGroup
+	all.Go(func() { f.on(ctx, f.toSheet, f.sendSheet) })
+	all.Go(func() { f.on(ctx, f.toPlays, f.sendPlays) })
+	all.Go(func() { f.on(ctx, f.toLeague, f.sendLeagues) })
+	all.Wait()
 }
 
 // on calls send each time the route is nudged, until ctx ends.
@@ -169,6 +207,21 @@ func (f *Forwarder) sendPlays(ctx context.Context) {
 			f.mu.Unlock()
 			return
 		}
+	}
+}
+
+func (f *Forwarder) sendLeagues(ctx context.Context) {
+	f.mu.Lock()
+	leagues := f.leagues
+	f.leagues = map[dataplatform.LeagueID]int{}
+	f.mu.Unlock()
+	for id, version := range leagues {
+		if f.send(ctx, f.toLeague, dataplatform.LeagueAt{LeagueID: id, Version: version}) != nil {
+			continue // offered again with the next look
+		}
+		f.mu.Lock()
+		f.told[id] = told{version, time.Now()}
+		f.mu.Unlock()
 	}
 }
 
