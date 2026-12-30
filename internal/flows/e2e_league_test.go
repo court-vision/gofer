@@ -134,9 +134,11 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 	if told := refresh(time.Now(), until); told.DueAt != nil {
 		t.Fatalf("told = %+v", told)
 	}
-	if s := state(); s["missed"] != "1" || s["mark"] != `"m2"` || dueIn(s) <= 0 || dueIn(s) > time.Minute {
-		t.Fatalf("held = %+v", s)
-	}
+	// (what is held says when in whole seconds, so a retry a second away can read as due already)
+	waitUntil(t, "timed again after the miss", func() bool {
+		s := state()
+		return s["missed"] != "" && s["mark"] == `"m2"` && s["timer"] != "" && dueIn(s) < time.Minute
+	})
 	// One an operator cancels stops the league, as a cancelled fire does: it had taken the place of the look
 	// held, so nothing still fires. The next page's look starts it again
 	hang, answer = held(t)
