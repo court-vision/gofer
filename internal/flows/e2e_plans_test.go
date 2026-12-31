@@ -327,21 +327,43 @@ func plansEndToEnd(t *testing.T, platform *fakePlans, fake *fakeBackend, restart
 			map[string][]any{"slow": {after{until, run(done, nil)}}, "again": {run(failed, nil)}})
 		give(night, 0)
 		waitUntil(t, "a run under way", func() bool { return slices.Contains(platform.of(night), "slow") })
+		give(night, 0) // waits behind the plan, and would start it over the moment it is cancelled
 		cancelInvocation(t, underWay(t, PlanObject, night, fireHandler))
 		time.Sleep(time.Second)
 		answer()
-		waitUntil(t, "the plan marked stopped", func() bool { return state(night)["stopped"] == "true" && state(night)["closed"] == "" })
+		waitUntil(t, "the plan marked stopped", func() bool { return state(night)["stopped"] == "true" && state(night)["closed"] == "true" })
 		waitUntil(t, "its pipelines stopped", func() bool {
 			return underWay(t, PipelineObject, night+"/slow", runHandler) == "" && underWay(t, PipelineObject, night+"/again", runHandler) == ""
 		})
 		ran := len(platform.of(night))
+		give(night, 0) // as the lists do at each turn of the day
 		time.Sleep(3 * time.Second)
-		if got := platform.of(night); len(got) != ran {
-			t.Fatalf("ran %v after it was cancelled", got)
+		if got := platform.of(night); len(got) != ran || platform.readsOf(night) != 1 {
+			t.Fatalf("read %d times, ran %v after it was cancelled", platform.readsOf(night), got)
 		}
-		platform.has(night, 5*time.Second, []dataplatform.PlanStep{step("slow")}, map[string][]any{"slow": {run(done, nil)}})
-		give(night, 0) // which is how it is started again
+		if got := closed("night", "2026-12-26"); got != nil {
+			t.Fatalf("measured %v", got)
+		}
+	})
+
+	t.Run("one that waits in line when the plan closes isn't run again", func(t *testing.T) {
+		night := "night/2026-12-28"
+		until, answer := held(t)
+		slow := step("slow")
+		slow.NotBefore = soon(700 * time.Millisecond) // after broken, and before its next turn
+		platform.has(night, 3*time.Second, []dataplatform.PlanStep{step("broken"), slow},
+			map[string][]any{"broken": {run(failed, nil)}, "slow": {after{until, run(done, nil)}}})
+		give(night, 0)
+		waitUntil(t, "both run", func() bool { return len(platform.of(night)) == 2 })
+		time.Sleep(4 * time.Second) // broken's next turn comes, and the plan closes
+		answer()
 		waitUntil(t, "the night closed", isClosed(night))
+		if ran := platform.of(night); len(ran) != 2 {
+			t.Fatalf("ran %v", ran)
+		}
+		if got := came(night); !reflect.DeepEqual(got, map[string]dataplatform.Outcome{"broken": failed, "slow": done}) {
+			t.Fatalf("they came to %v", got)
+		}
 	})
 
 	t.Run("this service is down for a while, with a run under way", func(t *testing.T) {
