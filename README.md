@@ -107,7 +107,7 @@ Job-level settings that apply to all of the above:
 
 - **Singleton** — every job runs in `LimitModeReschedule`: if the previous run is still in flight, the new tick is skipped.
 - **Timeout** — a beat goes on being sent for 90 s (`availability`), 4 minutes (`news`) or an hour (the two daily ones). `live-games` and `live-stats` have none: their requests are bounded by `REQUEST_TIMEOUT` and `MAX_RETRIES`. `hardware` has 20 s, and each service it asks 10.
-- **Measuring** — every call of `live-games`, `live-stats` and `live-plays` is a point of the metric `job.run` ([`reporter.go`](internal/reporter/reporter.go)): the job, when it started, how long it took, the HTTP status, and the request's id. What an answer or an error said is only in the log.
+- **Measuring** — every call of `live-games`, `live-stats` and `live-plays` is a point of the metric `job.run` ([`reporter.go`](internal/reporter/reporter.go)): the job, when it started, how long it took, the HTTP status, whether it took more than one try (the label `retried`), and the request's id. What an answer or an error said is only in the log.
 
 All of this but `hardware` lives in one file: [`internal/jobs/registry.go`](internal/jobs/registry.go). The table above is asserted by `internal/jobs/registry_test.go`, so a schedule edit has to be made in both places.
 

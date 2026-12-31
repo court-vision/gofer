@@ -35,7 +35,7 @@ func TestARunThatWentWell(t *testing.T) {
 	}
 	p := points[0]
 	if p.Metric != "job.run" || *p.Subject != "live-stats" || p.Outcome != "ok" || p.Why != nil || *p.Value != 245 || !p.At.Equal(began) ||
-		p.Labels["status"] != "200" || string(p.Detail) != `{"request":"r-1","tries":2}` {
+		p.Labels["status"] != "200" || p.Labels["retried"] != "yes" || string(p.Detail) != `{"request":"r-1","tries":2}` {
 		t.Fatalf("measured %+v, detail %s", p, p.Detail)
 	}
 }
@@ -61,6 +61,9 @@ func TestWhyARunFailed(t *testing.T) {
 		}
 		if _, status := points[0].Labels["status"]; status != (run.Status != 0) {
 			t.Errorf("%s: labels %v", want, points[0].Labels)
+		}
+		if _, retried := points[0].Labels["retried"]; retried {
+			t.Errorf("%s: it was tried once, labels %v", want, points[0].Labels)
 		}
 		if raw, _ := json.Marshal(points); strings.Contains(string(raw), "embanyama") || strings.Contains(string(raw), "secret") {
 			t.Errorf("%s: what was said is in the point: %s", want, raw)
