@@ -85,6 +85,7 @@ func (r *Reporter) Report(run Run) {
 	}
 	if run.Tries > 1 {
 		about["tries"] = run.Tries
+		more = append(more, metrics.Label("retried", "yes")) // a label, so that the timeline can ask for these runs alone
 	}
 	if len(about) > 0 {
 		more = append(more, metrics.Detail(about))
