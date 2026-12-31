@@ -34,7 +34,10 @@ type League struct {
 	Retry        Retry                       // after a look the data platform didn't answer
 }
 
-const openKey = "open_until" // until when somebody has the league open, as the last word of it said
+const (
+	openKey  = "open_until" // until when somebody has the league open, as the last word of it said
+	movedKey = "moved_at"   // from when on ESPN's answers have the last move made here
+)
 
 // LeagueHandlers is every handler the object serves.
 var LeagueHandlers = append([]string{backend.LeagueOpenCommand, backend.LeagueMovedCommand}, lookHandlers...)
@@ -98,11 +101,20 @@ func (l League) Open(ctx restate.ObjectContext, said backend.OpenLeague) (backen
 // Moved takes the word that somebody here has made a move in the league. It has to be
 // signed, as Open's. The next look is at the time it gives, whatever was timed: a sooner
 // one could still get ESPN's answer from before the move, and a later one would leave the
-// open pages without it until then.
+// open pages without it until then. The words of two moves can come in either order, so it
+// is the latest of the times given that counts.
 func (l League) Moved(ctx restate.ObjectContext, said backend.LeagueMoved) (backend.Told, error) {
 	if err := checkCommand(ctx, l.DataPlatform.Token, backend.LeagueObject, backend.LeagueMovedCommand); err != nil {
 		return backend.Told{}, err
 	}
+	at, err := restate.Get[*time.Time](ctx, movedKey)
+	if err != nil {
+		return backend.Told{}, err
+	}
+	if at == nil || said.LookAt.After(*at) {
+		at = &said.LookAt
+		restate.Set(ctx, movedKey, *at)
+	}
 	restate.Clear(ctx, stoppedKey)
-	return backend.Told{DueAt: &said.LookAt}, l.timer().arm(ctx, &said.LookAt)
+	return backend.Told{DueAt: at}, l.timer().arm(ctx, at)
 }

@@ -699,8 +699,8 @@ data platform's own words, the object keeps it unread, and only an answer moves 
 ESPN can't tell us when a league changes, so each league that somebody here has a team in is asked about on a beat of its
 own. The data platform asks ESPN whether anything has changed since its last read (nearly always no: an empty answer),
 stores what has in our one copy of the league (`league.league_copies`), and says when to ask again. How often is its to
-decide; the object holds the timer, its own notes on the last check of the copy (the mark), and until when somebody has
-the league open.
+decide; the object holds the timer, its own notes on the last check of the copy (the mark), until when somebody has the
+league open, and from when on ESPN's answers have the last move made here.
 
 - **A page draws from the copy** only when it was checked in the last seconds. The first page after a while reads ESPN
   itself, and its word that the league is open has the copy ready for the next one.

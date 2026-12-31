@@ -84,17 +84,19 @@ func leagueEndToEnd(t *testing.T, platform *fakeBackend) {
 		t.Fatalf("told of %v", got)
 	}
 
-	// Somebody here makes two moves: one look, at the time the last of them says, with a later one held and with a sooner one
-	moved := func(at time.Time) {
+	// Somebody here makes three moves: one look, at the time the last of them says, with a later one held, with a sooner
+	// one, and with the word of an earlier move coming in after it
+	moved := func(at, due time.Time) {
 		told := callOn[backend.Told](t, backend.LeagueObject, key, backend.LeagueMovedCommand, backend.LeagueMoved{LookAt: at}, "")
-		if told.DueAt == nil || !told.DueAt.Equal(at) {
+		if told.DueAt == nil || !told.DueAt.Equal(due) {
 			t.Fatalf("told = %+v", told)
 		}
 	}
 	platform.answers(path, dataplatform.LookAnswer{Did: "version 3", DueAt: soon(time.Hour), Mark: text("m3"), League: &dataplatform.LeagueAt{LeagueID: 4, Version: 3}})
 	last := time.Now().Add(2 * time.Second)
-	moved(last.Add(-time.Second))
-	moved(last)
+	moved(last.Add(-time.Second), last.Add(-time.Second))
+	moved(last, last)
+	moved(last.Add(-time.Second/2), last)
 	waitUntil(t, "the league looked at", func() bool { return state()["mark"] == `"m3"` && dueIn(state()) > 50*time.Minute })
 	if late := time.Since(last); late < 0 || len(looks()) != 1 || !slices.Equal(pagesTold.of(4), []int{1, 2, 3}) {
 		t.Fatalf("%d looks, %s after the time, and told of %v", len(looks()), late, pagesTold.of(4))

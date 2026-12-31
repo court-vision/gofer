@@ -99,8 +99,11 @@ LateScratch.Fire
 
 League.Moved
   checkCommand(l.DataPlatform.Token, backend.LeagueObject, backend.LeagueMovedCommand)
+  restate.Get(movedKey)
+  if
+    restate.Set(movedKey, *at)
   restate.Clear(stoppedKey)
-  timer.arm(&said.LookAt)
+  timer.arm(at)
 
 League.Open
   checkCommand(l.DataPlatform.Token, backend.LeagueObject, backend.LeagueOpenCommand)
@@ -486,6 +489,7 @@ timer.took
   markKey = "mark"
   memoryKey = "memory"
   missedKey = "missed"
+  movedKey = "moved_at"
   openKey = "open_until"
   passesKey = "passes"
   pipelinesKey = "pipelines"
