@@ -166,8 +166,6 @@ Pipeline.Run
 Pipeline.see
   for
     restate.Sleep(until(next))
-    if
-      clock()
     restate.Object(QueueObject, parts[0], runHandler).Request(errand)
     follow(PipelineObject, dataplatform.LookAnswer{Did: answer.Said, Reprice: answer.Reprice, Timed: answer.Timed, CameIn: answer.CameIn})
     clock()
@@ -188,9 +186,9 @@ Plan.Fire
   restate.Clear(missedKey)
   restate.Clear(dueKey)
   Plan.see(*read.Plan)
+  restate.Set(closedKey, true)
   if
     timer.next(nil, err)
-  restate.Set(closedKey, true)
   restate.Run(restate.WithName("report"))
 
 Plan.Time

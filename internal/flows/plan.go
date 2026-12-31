@@ -58,8 +58,9 @@ const (
 
 // Ours, beside the data platform's four words for how a run went.
 const (
-	lost  dataplatform.Outcome = "lost"      // nobody answered for it
-	going dataplatform.Outcome = "under_way" // it is being seen to, and hasn't come to anything yet
+	lost    dataplatform.Outcome = "lost"      // nobody answered for it
+	going   dataplatform.Outcome = "under_way" // it is being seen to, and hasn't come to anything yet
+	tooLate dataplatform.Outcome = "too_late"  // the plan closed before its turn came: it wasn't run
 )
 
 // State keys of a plan, for anyone who asks in Restate's UI why a pipeline didn't run (closedKey as well).
@@ -131,10 +132,10 @@ func (p Plan) Fire(ctx restate.ObjectContext, _ restate.Void) (restate.Void, err
 	restate.Clear(ctx, missedKey)
 	restate.Clear(ctx, dueKey)
 	came, err := p.see(ctx, *read.Plan)
+	restate.Set(ctx, closedKey, true) // also when it was cancelled: a time that waits behind this call, or comes later, leaves it so
 	if err != nil {
-		return void, p.timer().next(ctx, nil, err) // cancelled: it says so, and is left stopped
+		return void, p.timer().next(ctx, nil, err)
 	}
-	restate.Set(ctx, closedKey, true)
 	_, err = restate.Run(ctx, func(restate.RunContext) (restate.Void, error) {
 		reportClosed(name, date, came)
 		return restate.Void{}, nil
@@ -271,18 +272,19 @@ func (p Pipeline) see(ctx restate.ObjectContext, ask Errand) (dataplatform.RunAn
 	}
 	last := dataplatform.RunAnswer{Outcome: dataplatform.OutcomeNotReady, Said: "the plan closed before the rest was due"}
 	for failures, unanswered, again := 0, 0, ask.Again; ; again = true {
+		if again {
+			errand.ClosesAt = &ask.ClosesAt
+		}
 		// The time to wake at is recorded the first time through: a replay sleeps no longer
 		if err := restate.Sleep(ctx, until(next)); err != nil {
 			return dataplatform.RunAnswer{}, err
 		}
-		if again { // this service can have been down since
-			if now, err := clock(ctx); err != nil || now.After(ask.ClosesAt) {
-				return last, err
-			}
-		}
 		answer, err := restate.Object[dataplatform.RunAnswer](ctx, QueueObject, parts[0], runHandler).Request(errand)
 		if err != nil {
 			return answer, err
+		}
+		if answer.Outcome == tooLate {
+			return last, nil
 		}
 		follow(ctx, PipelineObject, dataplatform.LookAnswer{Did: answer.Said, Reprice: answer.Reprice, Timed: answer.Timed, CameIn: answer.CameIn})
 		now, stopped := clock(ctx)
@@ -328,7 +330,8 @@ func (w Waits) after(now time.Time, answer dataplatform.RunAnswer, step dataplat
 
 // Queued is a run of a pipeline that waits for its turn.
 type Queued struct {
-	Date string `json:"date"`
+	Date     string     `json:"date"`
+	ClosesAt *time.Time `json:"closes_at,omitempty"` // not run after this. None for a first run, which is made however late
 	dataplatform.RunPipeline
 }
 
@@ -349,6 +352,9 @@ func (q Queue) Definition() restate.ServiceDefinition {
 // held up by one that nobody answers for.
 func (q Queue) Run(ctx restate.ObjectContext, ask Queued) (dataplatform.RunAnswer, error) {
 	answer, err := once(ctx, "run", func(rc context.Context) (dataplatform.RunAnswer, error) {
+		if ask.ClosesAt != nil && time.Now().After(*ask.ClosesAt) { // it waited in line, or this service was down
+			return dataplatform.RunAnswer{Outcome: tooLate, Said: "the plan closed before its turn came"}, nil
+		}
 		return q.DataPlatform.RunPlanned(rc, restate.Key(ctx), ask.Date, ask.RunPipeline)
 	})
 	if cancelled(err) {
