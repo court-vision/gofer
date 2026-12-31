@@ -156,20 +156,26 @@ func (p Plan) see(ctx restate.ObjectContext, plan dataplatform.Plan) (map[string
 	came := map[string]Ended{}
 	var under []started
 	start := func(step dataplatform.PlanStep) {
-		if came[step.Pipeline].Outcome != dataplatform.OutcomeDone { // what was stored once stays stored
+		again := came[step.Pipeline].Outcome == dataplatform.OutcomeDone
+		if !again { // what was stored once stays stored
 			came[step.Pipeline] = Ended{Outcome: going, Next: step.NotBefore}
 		}
 		under = append(under, started{step, restate.Object[dataplatform.RunAnswer](ctx, PipelineObject, restate.Key(ctx)+"/"+step.Pipeline, runHandler).
-			RequestFuture(Errand{Step: step, ClosesAt: plan.ClosesAt})})
+			RequestFuture(Errand{Step: step, ClosesAt: plan.ClosesAt, Again: again})})
 	}
+	var waiting []dataplatform.PlanStep
 	alarms := map[string]restate.AfterFuture{} // when a step goes ahead without those it comes after
 	alone := map[string]bool{}                 // it does
-	for _, step := range plan.Steps {
-		if step.WithoutThemAt != nil {
-			alarms[step.Pipeline] = restate.After(ctx, until(*step.WithoutThemAt))
+	join := func(steps []dataplatform.PlanStep) {
+		for _, step := range steps {
+			if step.WithoutThemAt != nil {
+				alarms[step.Pipeline] = restate.After(ctx, until(*step.WithoutThemAt))
+			}
+			waiting = append(waiting, step)
 		}
 	}
-	for waiting := plan.Steps; ; {
+	join(plan.Steps)
+	for {
 		var held []dataplatform.PlanStep
 		for _, step := range waiting {
 			if alone[step.Pipeline] || !slices.ContainsFunc(step.After, func(before string) bool { return came[before].Outcome != dataplatform.OutcomeDone }) {
@@ -220,7 +226,7 @@ func (p Plan) see(ctx restate.ObjectContext, plan dataplatform.Plan) (map[string
 			step.NotBefore = answer.Until
 			start(step)
 		}
-		waiting = append(waiting, answer.Then...)
+		join(answer.Then)
 	}
 }
 
@@ -228,6 +234,7 @@ func (p Plan) see(ctx restate.ObjectContext, plan dataplatform.Plan) (map[string
 type Errand struct {
 	Step     dataplatform.PlanStep `json:"step"`
 	ClosesAt time.Time             `json:"closes_at"`
+	Again    bool                  `json:"again,omitempty"` // it was done in part, and this is for the rest
 }
 
 // Pipeline sees to one pipeline of one plan, keyed by the plan and its name.
@@ -247,7 +254,8 @@ func (p Pipeline) Definition() restate.ServiceDefinition {
 }
 
 // Run has the pipeline run until there is nothing more to try, and answers with its last run. It is run at
-// least once, however late it is.
+// least once, however late it is, and never again after the plan's closing time: a night's totals read during
+// the next games would be wrong under its date.
 func (p Pipeline) Run(ctx restate.ObjectContext, ask Errand) (dataplatform.RunAnswer, error) {
 	answer, err := p.see(ctx, ask)
 	restate.ClearAll(ctx) // the plan keeps what it came to
@@ -261,22 +269,32 @@ func (p Pipeline) see(ctx restate.ObjectContext, ask Errand) (dataplatform.RunAn
 	if ask.Step.NotBefore != nil {
 		next = *ask.Step.NotBefore
 	}
-	for failures, unanswered := 0, 0; ; {
+	last := dataplatform.RunAnswer{Outcome: dataplatform.OutcomeNotReady, Said: "the plan closed before the rest was due"}
+	for failures, unanswered, again := 0, 0, ask.Again; ; again = true {
 		// The time to wake at is recorded the first time through: a replay sleeps no longer
 		if err := restate.Sleep(ctx, until(next)); err != nil {
 			return dataplatform.RunAnswer{}, err
+		}
+		if again { // this service can have been down since
+			if now, err := clock(ctx); err != nil || now.After(ask.ClosesAt) {
+				return last, err
+			}
 		}
 		answer, err := restate.Object[dataplatform.RunAnswer](ctx, QueueObject, parts[0], runHandler).Request(errand)
 		if err != nil {
 			return answer, err
 		}
 		follow(ctx, PipelineObject, dataplatform.LookAnswer{Did: answer.Said, Reprice: answer.Reprice, Timed: answer.Timed, CameIn: answer.CameIn})
-		if answer.Outcome == dataplatform.OutcomeDone {
-			return answer, nil
-		}
 		now, stopped := clock(ctx)
 		if stopped != nil {
 			return answer, stopped
+		}
+		if answer.Outcome == dataplatform.OutcomeDone {
+			if answer.Until != nil && !answer.Until.After(now) { // a time gone by would have it run without a pause
+				later := p.Waits.after(now, answer, ask.Step)
+				answer.Until = &later
+			}
+			return answer, nil
 		}
 		if answer.Outcome == lost {
 			next = now.Add(p.Waits.Lost.after(unanswered))
@@ -290,6 +308,7 @@ func (p Pipeline) see(ctx restate.ObjectContext, ask Errand) (dataplatform.RunAn
 		if ask.Step.Tries != nil && failures >= *ask.Step.Tries || next.After(ask.ClosesAt) {
 			return answer, nil
 		}
+		last = answer
 		restate.Set(ctx, lastKey, Ended{Outcome: answer.Outcome, Said: short(answer.Said), Next: &next})
 	}
 }

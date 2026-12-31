@@ -279,11 +279,14 @@ func plansEndToEnd(t *testing.T, platform *fakePlans, fake *fakeBackend, restart
 		boards.WithoutThemAt = soon(3 * time.Second)
 		never := step("never", "projection")
 		scored := run(done, nil)
-		scored.Then = []dataplatform.PlanStep{step("refit")}
-		platform.has(morning, 6*time.Second, []dataplatform.PlanStep{step("projection"), boards, never, step("scores", "boards")},
+		trial := step("trial", "projection") // one that joins later may go ahead without the others too
+		trial.WithoutThemAt = soon(5 * time.Second)
+		scored.Then = []dataplatform.PlanStep{step("refit"), trial}
+		platform.has(morning, 8*time.Second, []dataplatform.PlanStep{step("projection"), boards, never, step("scores", "boards")},
 			map[string][]any{"projection": {run(notReady, nil)}, "scores": {scored}})
 		give(morning, 0)
 		waitUntil(t, "the refit", func() bool { return slices.Contains(platform.of(morning), "refit") })
+		waitUntil(t, "the trial", func() bool { return slices.Contains(platform.of(morning), "trial") })
 		for _, one := range platform.runs(morning) {
 			if strings.HasSuffix(one.what, "/boards") && one.at.Before(*boards.WithoutThemAt) {
 				t.Fatal("the boards didn't wait")
@@ -342,13 +345,18 @@ func plansEndToEnd(t *testing.T, platform *fakePlans, fake *fakeBackend, restart
 	})
 
 	t.Run("this service is down for a while, with a run under way", func(t *testing.T) {
-		night := "night/2026-12-27"
+		night, over := "night/2026-12-27", "morning/2026-12-27"
 		until, answer := held(t)
 		platform.has(night, 25*time.Second, []dataplatform.PlanStep{step("slow"), step("waits"), step("last", "slow", "waits")},
 			map[string][]any{"slow": {after{until, http.StatusBadGateway}, run(busy, nil), run(done, nil)}, "waits": {run(notReady, soon(3*time.Second)), run(done, nil)}})
+		partly := run(done, soon(3500*time.Millisecond))
+		platform.has(over, 4*time.Second, []dataplatform.PlanStep{step("broken"), step("partly")},
+			map[string][]any{"broken": {run(failed, nil)}, "partly": {partly}})
 		give(night, 0)
+		give(over, 0)
 		waitUntil(t, "a run under way", func() bool { return slices.Contains(platform.of(night), "slow") })
-		restart(4 * time.Second)
+		waitUntil(t, "one to run again, and one with more to come", func() bool { return len(platform.of(over)) == 2 })
+		restart(5 * time.Second)
 		answer()
 		waitUntil(t, "the night closed", isClosed(night))
 		if ran := platform.of(night); ran[len(ran)-1] != "last" || len(ran) != 6 {
@@ -356,6 +364,14 @@ func plansEndToEnd(t *testing.T, platform *fakePlans, fake *fakeBackend, restart
 		}
 		if got := closed("night", "2026-12-27"); !reflect.DeepEqual(got, []string{"ok"}) {
 			t.Fatalf("measured %v", got)
+		}
+		// The other closed while the service was down: nothing of it is run again
+		waitUntil(t, "the morning closed", isClosed(over))
+		if ran := platform.of(over); len(ran) != 2 {
+			t.Fatalf("ran %v after it closed", ran)
+		}
+		if got := came(over); !reflect.DeepEqual(got, map[string]dataplatform.Outcome{"broken": failed, "partly": done}) {
+			t.Fatalf("they came to %v", got)
 		}
 	})
 }

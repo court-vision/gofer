@@ -166,6 +166,8 @@ Pipeline.Run
 Pipeline.see
   for
     restate.Sleep(until(next))
+    if
+      clock()
     restate.Object(QueueObject, parts[0], runHandler).Request(errand)
     follow(PipelineObject, dataplatform.LookAnswer{Did: answer.Said, Reprice: answer.Reprice, Timed: answer.Timed, CameIn: answer.CameIn})
     clock()
@@ -196,7 +198,7 @@ Plan.Time
   timer.Time(due)
 
 Plan.see
-  restate.Object(PipelineObject, restate.Key(ctx) + "/" + step.Pipeline, runHandler).RequestFuture(Errand{Step: step, ClosesAt: plan.ClosesAt})
+  restate.Object(PipelineObject, restate.Key(ctx) + "/" + step.Pipeline, runHandler).RequestFuture(Errand{Step: step, ClosesAt: plan.ClosesAt, Again: again})
   for
     if
       restate.After(until(*step.WithoutThemAt))

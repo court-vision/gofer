@@ -638,7 +638,8 @@ pipeline is named here: the order, the waiting, how long after a failure one is 
   ready (or when the answer says it will be, or as long as its step gives), 2 minutes when another run was going, and 30
   seconds, doubling to 5 minutes, when nobody answered.
 - **A plan closes** when all are done, or once nothing would be run again before its closing time. A step whose earlier
-  one never got done isn't run, unless it says from when it goes ahead without. A plan that is read late runs each once.
+  one never got done isn't run, unless it says from when it goes ahead without. A plan that is read late runs each once. Nothing is
+  run a second time after the closing time, also when this service was down until then.
 - **What to look at**: the object's state `pipelines` in Restate's UI has what each came to, or when it is run next. The
   metric `plan.closed` alerts when a plan closed without one of them: a night at once, a morning in the daily email.
 - **To stop one**, cancel its invocation: a `Plan`'s takes its pipelines with it, and the next time sent to it starts it
