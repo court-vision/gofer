@@ -36,6 +36,19 @@ func (d *DataPlatform) LookAtMorning(ctx context.Context, day string, look datap
 	return post[dataplatform.LookAnswer](ctx, d.as("daily-rankings"), morningTimeout, dataplatform.LookAtMorningPath(day), look)
 }
 
+// planJobs is the job each plan's runs are reported as.
+var planJobs = map[string]string{"night": "post-game", "morning": "daily-rankings"}
+
+// ReadPlan reads what a night or a morning has to run, or when that can be read.
+func (d *DataPlatform) ReadPlan(ctx context.Context, plan, day string) (dataplatform.PlanAnswer, error) {
+	return post[dataplatform.PlanAnswer](ctx, d.as(planJobs[plan]), readTimeout, dataplatform.ReadPlanPath(plan, day), struct{}{})
+}
+
+// RunPlanned runs one pipeline of a plan.
+func (d *DataPlatform) RunPlanned(ctx context.Context, plan, day string, run dataplatform.RunPipeline) (dataplatform.RunAnswer, error) {
+	return post[dataplatform.RunAnswer](ctx, d.as(planJobs[plan]), planTimeout, dataplatform.RunPlannedPath(plan, day), run)
+}
+
 // LookAtCalendar runs a job of the calendar, which is reported under its own name.
 func (d *DataPlatform) LookAtCalendar(ctx context.Context, job string, look dataplatform.Look) (dataplatform.LookAnswer, error) {
 	return post[dataplatform.LookAnswer](ctx, d.as(job), calendarTimeout, dataplatform.LookAtCalendarPath(job), look)

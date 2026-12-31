@@ -54,7 +54,7 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 // Each object serves every command our services send it, and what the flows send
 // each other: no more and no fewer, since registration waits for exactly these.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
-	for leagues, count := range map[bool]int{false: 15, true: 16} {
+	for leagues, count := range map[bool]int{false: 18, true: 19} {
 		services := Connect(Config{Leagues: leagues}, zerolog.Nop())
 		served := map[string][]string{}
 		for _, def := range services.Objects() {
@@ -87,7 +87,7 @@ func TestWhatTakesATime(t *testing.T) {
 	takes := []string{string(backend.TimedObjectPickup), string(backend.TimedObjectLane), string(backend.TimedObjectAsk),
 		string(backend.TimedObjectCalendar), string(backend.TimedObjectTeam), string(dataplatform.TimedObjectNight),
 		string(dataplatform.TimedObjectMorning), string(dataplatform.TimedObjectSource), string(dataplatform.TimedObjectNewsReader),
-		string(dataplatform.TimedObjectLeague)}
+		string(dataplatform.TimedObjectLeague), string(dataplatform.TimedObjectPlan)}
 	for _, object := range append(slices.Collect(maps.Keys(Handlers)), "Season") {
 		if got := takesTime(object); got != slices.Contains(takes, object) {
 			t.Errorf("%s takes a time: %v", object, got)
