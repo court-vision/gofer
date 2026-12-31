@@ -75,22 +75,6 @@ func (t timer) took(ctx restate.ObjectContext) (bool, error) {
 	return true, nil
 }
 
-// takeOver lets go of the fire the object holds, for a call that looks in its place. From
-// there on that call is what the next one hangs on, as a running fire is: cancelled by an
-// operator, it leaves the object stopped with nothing behind it that still fires.
-func (t timer) takeOver(ctx restate.ObjectContext) error {
-	held, err := restate.Get[string](ctx, timerKey)
-	if err != nil {
-		return err
-	}
-	if held != "" {
-		restate.CancelInvocation(ctx, held)
-	}
-	restate.Clear(ctx, timerKey)
-	restate.Clear(ctx, stoppedKey)
-	return nil
-}
-
 // once makes one call of a step. A refusal is treated like any failure (a plain
 // error, code 500 once the one try is spent): the object times the next look
 // itself.

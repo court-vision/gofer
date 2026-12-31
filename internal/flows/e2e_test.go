@@ -443,16 +443,6 @@ func stateOf(t *testing.T, object, id string) map[string]string {
 	return state
 }
 
-// underWay is the invocation of an object's command that hasn't ended ("" when there is none).
-func underWay(t *testing.T, object, id, handler string) string {
-	t.Helper()
-	for _, r := range query(t, "SELECT id FROM sys_invocation WHERE target_service_name = '"+object+"' AND target_service_key = '"+id+
-		"' AND target_handler_name = '"+handler+"' AND status <> 'completed'") {
-		return r["id"]
-	}
-	return ""
-}
-
 // query asks Restate's SQL API for text columns.
 func query(t *testing.T, sql string) []map[string]string {
 	t.Helper()

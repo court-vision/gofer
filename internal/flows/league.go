@@ -2,7 +2,6 @@ package flows
 
 import (
 	"context"
-	"slices"
 	"time"
 
 	"github.com/court-vision/typestry/go/backend"
@@ -17,10 +16,6 @@ import (
 // gives and said again while they do. The first one has the league looked at now; one
 // that comes while the last still holds only makes it hold longer, unless an operator
 // has cancelled a look since: then nothing is timed, and the word times it again.
-//
-// refresh is a page that is about to draw the league from our copy, and waits: it is the
-// word that the league is open and a look at it, now. The data platform then asks only
-// about what the page needs, and has the next look, due at once, see to the rest.
 //
 // The look has the data platform ask ESPN whether anything has changed, store what has,
 // and answer with when to ask again: in seconds while the league is open, and otherwise
@@ -39,7 +34,7 @@ type League struct {
 const openKey = "open_until" // until when somebody has the league open, as the last word of it said
 
 // LeagueHandlers is every handler the object serves.
-var LeagueHandlers = append(slices.Clone(backend.LeagueCommands), lookHandlers...)
+var LeagueHandlers = append([]string{backend.LeagueOpenCommand}, lookHandlers...)
 
 func (l League) timer() timer { return timer{object: backend.LeagueObject, retry: l.Retry} }
 
@@ -64,7 +59,6 @@ func (l League) Definition() restate.ServiceDefinition {
 		persistent, restate.WithJournalRetention(beatRetention),
 	).
 		Handler(backend.LeagueOpenCommand, restate.NewObjectHandler(l.Open)).
-		Handler(backend.LeagueRefreshCommand, restate.NewObjectHandler(l.Refresh, restate.WithInactivityTimeout(leagueTimeout+time.Minute))).
 		Handler(fireHandler, restate.NewObjectHandler(look.fire, lookOptions(leagueTimeout)...)).
 		Handler(timeHandler, restate.NewObjectHandler(look.timer.Time, restate.WithIngressPrivate(true)))
 }
@@ -95,29 +89,4 @@ func (l League) Open(ctx restate.ObjectContext, said backend.OpenLeague) (backen
 		return backend.Told{DueAt: &due}, err
 	}
 	return backend.Told{}, nil // looked at every few seconds already
-}
-
-// Refresh looks at the league now, for a page that waits. It answers once the look is
-// done, whether ESPN answered or not: our copy says when it was last checked, and the
-// page goes by that. Calls for one league queue, and the look tells the data platform
-// since when each has waited, so one look answers all who came before it began.
-func (l League) Refresh(ctx restate.ObjectContext, asked backend.RefreshLeague) (backend.Told, error) {
-	if err := checkCommand(ctx, l.DataPlatform.Token, backend.LeagueObject, backend.LeagueRefreshCommand); err != nil {
-		return backend.Told{}, err
-	}
-	held, err := restate.Get[*time.Time](ctx, openKey)
-	if err != nil {
-		return backend.Told{}, err
-	}
-	if held == nil || asked.Until.After(*held) {
-		restate.Set(ctx, openKey, asked.Until)
-	}
-	if err := l.timer().takeOver(ctx); err != nil {
-		return backend.Told{}, err
-	}
-	answer, failed := l.looker().now(ctx, &asked.AskedAt)
-	if failed != nil || answer == nil {
-		return backend.Told{}, failed
-	}
-	return backend.Told{DueAt: answer.DueAt}, nil
 }
