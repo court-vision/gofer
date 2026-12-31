@@ -116,6 +116,19 @@ func TestAChangedLineGoesOutWhole(t *testing.T) {
 	}
 }
 
+// A substitution at a dead ball moves nothing but who is on the court.
+func TestASubstitutionGoesOut(t *testing.T) {
+	on := mustSheet(t, edit(t, `"min": 27`, `"on_court": true, "min": 27`))
+	off := mustSheet(t, edit(t, `"min": 27`, `"on_court": false, "min": 27`))
+	c := Diff(on, off)
+	if c.Snapshot || len(c.Lines) != 1 || c.Lines[0].PlayerName != "Victor Wembanyama" || *c.Lines[0].OnCourt {
+		t.Fatalf("off the court: %+v", c)
+	}
+	if c := Diff(off, on); len(c.Lines) != 1 || !*c.Lines[0].OnCourt {
+		t.Fatalf("on the court: %+v", c)
+	}
+}
+
 func TestANewLineAndAScoreGoOut(t *testing.T) {
 	prev := mustSheet(t, night)
 	next := mustSheet(t, edit(t,
