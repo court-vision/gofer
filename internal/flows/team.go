@@ -8,22 +8,23 @@ import (
 	restate "github.com/restatedev/sdk-go"
 )
 
-// Team is a team Dime runs, keyed by its id: its check-ins, and what came in about its
-// players.
+// Team is a team somebody saved, keyed by its id: its daily actions and its lineup before a
+// night's first tip, Dime's check-ins on it, and what came in about its players.
 //
-// Its timer is the next check-in, or the time a running one is given up on. hear adds what
-// a source found (a verdict changed, news) to what the team has heard, and has it looked at
-// now. look is the backend's word that the team's check-in has ended, so that what came in
-// meanwhile can be answered. fire has the backend look: it records what the team heard,
-// starts the check-in that is due, which goes on by itself, and answers when to look next.
-// What was heard is let go of once a look that carried it was answered.
+// Its timer is the soonest of those, or the time a running check-in is given up on. hear adds
+// what came in (Facts: a verdict changed, news) to what the team has heard, and has it looked
+// at now. look is the backend's word that something of the team's has changed: it was added, or
+// its check-in has ended, so that what came in meanwhile can be answered. fire has the backend
+// look: it does what is due, records what the team heard, starts the check-in that is due, which
+// goes on by itself, and answers when to look next. What was heard is let go of once a look
+// that carried it was answered.
 type Team struct {
 	Backend *Backend
 	Retry   Retry // after a look the backend didn't answer
 }
 
 const (
-	hearHandler = "hear"  // told by a source's look what came in about the team's players
+	hearHandler = "hear"  // told what came in about the team's players
 	heardKey    = "heard" // all of it since the last look that was answered
 )
 
@@ -35,8 +36,8 @@ func (t Team) timer() timer { return timer{object: backend.TeamObject, retry: t.
 // Definition is what the flows service serves.
 func (t Team) Definition() restate.ServiceDefinition {
 	return restate.NewObject(backend.TeamObject,
-		restate.WithDocumentation("A team Dime runs, keyed by its id in usr.teams: starts its check-ins at their times, and "+
-			"passes on what came in about its players."),
+		restate.WithDocumentation("A team somebody saved, keyed by its id in usr.teams: its daily actions, its lineup and Dime's "+
+			"check-ins at their times, and what came in about its players."),
 		persistent,
 	).
 		Handler(backend.TeamLookCommand, restate.NewObjectHandler(t.Look)).

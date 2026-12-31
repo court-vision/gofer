@@ -103,6 +103,7 @@ func TestEndToEnd(t *testing.T) {
 		Bind(Source{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(NewsReader{DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(LateScratch{Backend: steps, Retry: retry}.Definition()).
+		Bind(Facts{Backend: steps}.Definition()).
 		Bind(Team{Backend: steps, Retry: retry}.Definition()).
 		Bind(League{DataPlatform: looks, Tell: pagesTold.tell, Retry: retry}.Definition()).
 		WithIdentityV1(identity).Handler()
@@ -127,7 +128,7 @@ func TestEndToEnd(t *testing.T) {
 			"game nights": func(t *testing.T) { gameNightsEndToEnd(t, platform, engine) },
 			"Source":      func(t *testing.T) { sourceEndToEnd(t, platform) },
 			"LateScratch": func(t *testing.T) { lateScratchEndToEnd(t, platform, fake) },
-			"Team":        func(t *testing.T) { teamEndToEnd(t, platform, fake) },
+			"Facts, Team": func(t *testing.T) { teamEndToEnd(t, platform, fake) },
 			"Account":     func(t *testing.T) { accountEndToEnd(t, platform, fake) },
 			"League":      func(t *testing.T) { leagueEndToEnd(t, platform) },
 			"Metrics":     func(t *testing.T) { metricsEndToEnd(t, proxy) },

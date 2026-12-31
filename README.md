@@ -405,9 +405,10 @@ Restate runs the work that touches several services as durable flows: each step'
 saved before the next line runs, and a flow that has to wait (until a pickup's time, say) holds a
 timer in Restate. Postgres holds data, not events: no trigger or queue in it starts work. (The plan was Backboard
 row `restate-flows`.) The flows are every scheduled pickup, every stream lane, everything a user asks Dime to do at
-a time, Dime's check-ins, the settings a user saves, the game nights (the post-game work, the morning after it, the
-jobs that come round by the calendar and the pricing engine's reruns), and the outside sources with what follows from
-them (late scratches, the news reader, and the teams Dime runs).
+a time, every saved team's day (its daily actions, its lineup before the first tip and Dime's check-ins), the settings a
+user saves, the game nights (the post-game work, the morning after it, the jobs that come round by the calendar and the
+pricing engine's reruns), and the outside sources with what follows from them (late scratches, the news reader, and the
+teams a change is about).
 
 ```
 the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an id from the table's sequence)
@@ -428,12 +429,13 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Checkin` ([`checkin.go`](internal/flows/checkin.go)) | one of Dime's check-ins (its id) | `run`: the whole check-in, in one step that is asked again when it breaks off | none |
 | `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
 | `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
-| `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `pre-game`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of), `metrics-clean-up` (old points go) and `metrics-silence` (something may no longer run) | `look` (a team was added: `pre-game` looks now) | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
+| `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of), `metrics-clean-up` (old points go) and `metrics-silence` (something may no longer run) | `look`: the job runs now | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
 | `Engine` ([`engine.go`](internal/flows/engine.go)) | `nba` | `poke` (unsigned), from the flows, and from the data platform when something is changed by hand | the pricing engine prices again, and the night's new prices are kept |
 | `Source` ([`source.go`](internal/flows/source.go)) | an outside source: `availability`, `news`, `profiles`, `schedule` | `tick`, from the clock: its beat | reads the source, and passes on everything stored since the last answer |
 | `NewsReader` ([`news_reader.go`](internal/flows/news_reader.go)) | `nba` | none: the news source's look sends it its time | a model reads the unread news |
 | `LateScratch` ([`late_scratch.go`](internal/flows/late_scratch.go)) | a night and a player (`2026-12-25-1641705`) | none: a source's look tells it of the change | the swap it calls for, on every team that wants one |
-| `Team` ([`team.go`](internal/flows/team.go)) | the id of a team Dime runs | `look` (its check-in ended) | records what came in about its players, and starts the check-in that is due |
+| `Facts` ([`facts.go`](internal/flows/facts.go)) | none: it keeps nothing | none: a look tells it what came in (`take`) | none: it asks the backend whose teams that is about, and tells each |
+| `Team` ([`team.go`](internal/flows/team.go)) | the id of a team somebody saved | `look` (it was added, or its check-in ended) | the backend does what is due on it (its daily actions, its lineup before the first tip, one of Dime's check-ins) and records what came in about its players |
 | `Account` ([`account.go`](internal/flows/account.go)) | a user's id | `save`: settings, stored in one step, after which what they decide looks again | none |
 | `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time; `refresh`: a page is about to draw it, and waits | asks ESPN whether the league has changed, and keeps our copy of it |
 | `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's), `metrics` (the metrics proxy's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
@@ -508,7 +510,7 @@ every service in the project. So the checks are ours:
   clock signed it: the `x-cv-command` header is `v1=` and the HMAC-SHA256, under the pipeline token, of
   `{Object}/{key}/{handler}`, a newline and the body as sent (`internal/ingress`). Anything else is
   a terminal 401 before any step, so a service without the token can't reach the step routes through flows.
-  What the flows send each other (`fire`, `time`, `drop`, `changed`, `hear`) is private to Restate. `Timers`' `restore` and
+  What the flows send each other (`fire`, `time`, `drop`, `changed`, `hear`, `take`) is private to Restate. `Timers`' `restore` and
   `Engine`'s `poke` are open: all the first can do is set the timers to what the database says, and all the second
   can do is have the engine price from it.
 - flows serves only what Restate signed (request identity, above), so a call that skips Restate can't
@@ -596,10 +598,10 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
   `rest_until`, which that answer sets and the object keeps.
 - **Every run is measured** (`job.run`) under the job's name, as the
   clock's are: `post-game` (Night), `daily-rankings` (Morning), a calendar job's own name, `engine-rerun`,
-  `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks` and `dime-checkins` (each check-in's
-  run, and the looks that start them). Each call is a run, so one
-  night is several of `post-game`. A check-in's run is the exception: one run, with how it ended, however often the
-  backend was asked. A run that is ok means that the look was answered; a pipeline that failed inside it
+  `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks`, `team-looks`, `came-in` (Facts) and
+  `dime-checkins` (each check-in's run). Each call is a run, so one night is several of `post-game`. The last two are the
+  exception: one run, with how it ended, however often the backend was asked. A run that is ok means that the look was
+  answered; a pipeline that failed inside it
   is the data platform's to alert on.
 - **A check-in** is started by a look at its team (`Team`, `Ask`, or the person), which claims it in the backend and
   hands it over. The run takes a minute or so, 6 at most. When the backend stops in the middle of it, it is asked again
@@ -617,11 +619,12 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
   a day, a week)             │ what was stored since the mark, whoever stored it
                              ├── the engine reads it ───────► Engine/nba
                              ├── a verdict for tonight ─────► LateScratch/{night}-{player} ──► backend .../late-scratches/answer
-                             ├── about a Dime team's player ► Team/{id} ─────────────────────► backend .../teams/{id}/look
+                             ├── verdicts, news, the schedule moved ──► Facts ── whose? ─────► backend .../flows/facts
+                             │                                            └──► Team/{id} ────► backend .../teams/{id}/look
                              ├── news to read ──────────────► NewsReader/nba ── its claims ──► Source/availability looks
-                             └── the schedule moved ────────► Calendar/pre-game, Team/*, Morning, Night (their times)
+                             └── the schedule moved ────────► Morning, Night (their times)
 
- the desk ── settings ──► backend ── save ──► Account/{user} ──► backend .../accounts/{user}/save, then Calendar/pre-game and Team
+ the desk ── settings ──► backend ── save ──► Account/{user} ──► backend .../accounts/{user}/save, then Team
 ```
 
 A source can't tell us when it changes, so the clock has a beat for each, and that is all it does about them. The
@@ -637,11 +640,16 @@ data platform's own words, the object keeps it unread, and only an answer moves 
   the backend's tables, so one told twice is answered once. When a team couldn't be answered yet, the same change is
   asked for again at the time the answer gives; otherwise the object is cleared.
 - **What a team has heard** is kept until a look that carried it was answered; what comes in during a look is for the next.
-- **Pre-game** is one job for every team. A look runs what is due, up to eight teams, and says when the next team is
-  due: now, while there are more.
+- **Whose team it is about** is the backend's to say: the data platform knows no team of anybody's, and says only which
+  verdicts changed, which news came in and whether the schedule moved. `Facts` asks for up to two hours, then says so in its
+  log and its report.
+- **A team's day** is its own: `Team` gets the time its daily actions or its lineup are due, does them in one look, and one
+  team that is slow or fails holds up no other. Every team's time is in the backend's list (`Timers/rows`), read at startup
+  and as each day turns. (`Calendar/pre-game` was one job for every team, in the data platform. A timer it still holds runs
+  out there.)
 - **A save** (`Account`) is tried until its caller stops waiting. Then each object whose time the settings decide hears it.
 - **Measured** as the jobs they were: `availability`, `news`, `player-profiles`, `schedule-sync`, `news-claims`,
-  `late-scratch`, `dime-checkins` (a look at a team) and `pre-game`.
+  `late-scratch`, `came-in`, and `team-looks` (a look at a team).
 
 ### The leagues
 

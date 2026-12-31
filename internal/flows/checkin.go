@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/court-vision/typestry/go/backend"
-	"github.com/google/uuid"
 	restate "github.com/restatedev/sdk-go"
 )
 
@@ -42,7 +41,7 @@ func (c Checkin) Run(ctx restate.ObjectContext, cmd backend.RunCheckin) (backend
 		return backend.CheckinAnswer{}, err
 	}
 	id, start := restate.Key(ctx), time.Now()
-	request := uuid.NewSHA1(uuid.Nil, []byte(ctx.Request().ID)).String() // a replay has to come to the same one
+	request := asOneRequest(ctx.Request().ID)
 	answer, err := restate.Run(ctx, func(rc restate.RunContext) (backend.CheckinAnswer, error) {
 		return c.Backend.RunCheckin(rc, id, request, cmd)
 	}, restate.WithInitialRetryInterval(time.Second), restate.WithRetryIntervalFactor(2),

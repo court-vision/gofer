@@ -54,7 +54,7 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 // Each object serves every command our services send it, and what the flows send
 // each other: no more and no fewer, since registration waits for exactly these.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
-	for leagues, count := range map[bool]int{false: 14, true: 15} {
+	for leagues, count := range map[bool]int{false: 15, true: 16} {
 		services := Connect(Config{Leagues: leagues}, zerolog.Nop())
 		served := map[string][]string{}
 		for _, def := range services.Objects() {
@@ -119,6 +119,7 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	platform.answers(dataplatform.LookAtLeaguePath("3"), dataplatform.LookAnswer{Did: "nothing has changed"})
 	others.answers(backend.AnswerLateScratchPath(), backend.ScratchAnswer{Outcome: backend.ScratchOutcomeAnswered})
 	others.answers(backend.LookAtTeamPath("7"), backend.TeamAnswer{Did: "nothing due"})
+	others.answers(backend.TakeFactsPath(), backend.FactsAnswer{Did: "2 teams"})
 	others.answers(backend.SaveSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
 	others.answers("/v1/rerun", bare(`{"new_prices":true}`))
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
@@ -161,6 +162,9 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	}
 	_, _ = services.Backend.AnswerLateScratch(ctx, backend.ScratchedPlayer{})
 	_, _ = services.Backend.LookAtTeam(ctx, "7", backend.LookAtTeam{})
+	if took, err := services.Backend.TakeFacts(ctx, "r-30", backend.CameIn{}); err != nil || took.Did != "2 teams" {
+		t.Fatalf("what came in = %+v, %v", took, err)
+	}
 	if ran, err := services.Backend.RunCheckin(ctx, "31", "r-31", backend.RunCheckin{}); err != nil || ran.Outcome != backend.CheckinOutcomeDone {
 		t.Fatalf("the check-in = %+v, %v", ran, err)
 	}
@@ -168,11 +172,10 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A check-in's own run stands under the same name as the look that starts one
-	want := []string{"availability ok", "daily-rankings failed: answered 502", "dime-asks ok", "dime-checkins ok", "dime-checkins ok", "engine-rerun ok",
+	want := []string{"availability ok", "came-in ok", "daily-rankings failed: answered 502", "dime-asks ok", "dime-checkins ok", "engine-rerun ok",
 		"late-scratch ok", "metrics-clean-up ok", "metrics-morning failed: unreadable answer", "news ok", "news-claims failed: answered 503",
 		"night-prices ok", "player-profiles ok", "playoffs ok", "post-game ok", "question-retention ok", "schedule-sync ok",
-		"scheduled-pickups ok", "stream-lanes ok"}
+		"scheduled-pickups ok", "stream-lanes ok", "team-looks ok"}
 	if got := runs(); !slices.Equal(got, want) {
 		t.Fatalf("measured %q\nwant %q", got, want)
 	}

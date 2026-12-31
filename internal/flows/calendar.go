@@ -18,8 +18,7 @@ import (
 //
 // The jobs are the data platform's: day-turn (the fantasy day turning at 3 AM ET:
 // the engine prices the new day, whose morning and night get their times),
-// data-quality, preseason-market, playoffs, and pre-game, which comes round when the
-// next team's daily actions or lineup alert falls due. One is the backend's,
+// data-quality, preseason-market and playoffs. One is the backend's,
 // question-retention, which redacts its questions' old texts. A job added to the data
 // platform's needs nothing here: its first time comes with the timers read at
 // startup (timers.go). Three are the metrics proxy's (the repo moxie): metrics-morning, its
@@ -28,8 +27,7 @@ import (
 // That one is due when the first silence can be too long, and has no time while no metric
 // has a rule for it.
 //
-// look is the backend's word that something a job rests on has changed (a team was
-// added, which pre-game doesn't know yet), so it looks now.
+// look is the backend's word that something a job rests on has changed, so it looks now.
 //
 // Once a day has turned, the timers are read back from the database, as they are when
 // this service starts: a row whose word got lost, or that was changed by hand, waits for
@@ -43,7 +41,7 @@ type Calendar struct {
 
 const (
 	dayTurnJob   = "day-turn"
-	preGameJob   = "pre-game"
+	preGameJob   = "pre-game"           // each team's own now (Team): goes once no object holds a time for it
 	retentionJob = "question-retention" // the backend's
 
 	// The metrics proxy's

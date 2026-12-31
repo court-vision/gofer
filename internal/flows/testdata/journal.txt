@@ -57,6 +57,14 @@ Engine.keepPrices
     restate.Run(restate.WithName("now"))
   restate.Run(restate.WithName("night_prices"))
 
+Facts.Take
+  restate.Run(restate.WithName("at"))
+  restate.Run(restate.WithName("take"))
+  for
+    restate.ObjectSend(backend.TeamObject, strconv.Itoa(int(team.TeamID)), hearHandler).Send(team.Heard)
+  for
+    giveTime(string(due.Object), due.Key, due.DueAt)
+
 Lane.Change
   checkCommand(l.Backend.Token, backend.LaneObject, backend.LaneChangeCommand)
   Lane.done()
@@ -235,6 +243,8 @@ follow
     restate.ObjectSend(LateScratchObject, key, changedHandler).Send(scratched(change))
   for
     restate.ObjectSend(backend.TeamObject, strconv.Itoa(int(heard.TeamID)), hearHandler).Send(heardOf(heard))
+  if
+    restate.ServiceSend(FactsService, takeHandler).Send(cameIn(*answer.CameIn))
 
 giveTime
   sendTime(object, key, at)
@@ -335,6 +345,7 @@ timer.took
   restate.Clear(timerKey)
 
 (the function that serves each handler)
+  FactsService, takeHandler: Facts.Take
   LateScratchObject, changedHandler: LateScratch.Changed
   LateScratchObject, fireHandler: LateScratch.Fire
   MorningObject, fireHandler: looker.fire
@@ -380,6 +391,7 @@ timer.took
   dataplatform.SourceObject, timeHandler: timer.Time
 
 (the constants named above)
+  FactsService = "Facts"
   LateScratchObject = "LateScratch"
   MorningObject = "Morning"
   NewsReaderObject = "NewsReader"
@@ -429,6 +441,7 @@ timer.took
   restKey = "rest_until"
   restoreHandler = "restore"
   stoppedKey = "stopped"
+  takeHandler = "take"
   time.Minute = 60000000000
   time.RFC3339 = "2006-01-02T15:04:05Z07:00"
   timeHandler = "time"

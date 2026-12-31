@@ -21,7 +21,8 @@ var persistent = restate.WithInvocationRetryPolicy(
 	restate.WithInitialRetryInterval(200*time.Millisecond), restate.WithRetryIntervalFactor(2),
 	restate.WithMaxRetryInterval(30*time.Second), restate.WithMaxRetryAttempts(1_000_000_000))
 
-// Handlers is each object's handlers. Only an object that has one for it is given a time (giveTime).
+// Handlers is the handlers of each object, and of Facts, which has no key. Only an object that has one for it is given
+// a time (giveTime).
 var Handlers = map[string][]string{
 	backend.PickupObject:      PickupHandlers,
 	backend.LaneObject:        LaneHandlers,
@@ -36,6 +37,7 @@ var Handlers = map[string][]string{
 	dataplatform.SourceObject: SourceHandlers,
 	NewsReaderObject:          NewsReaderHandlers,
 	LateScratchObject:         LateScratchHandlers,
+	FactsService:              FactsHandlers,
 	backend.LeagueObject:      LeagueHandlers,
 	TimersObject:              TimersHandlers,
 }
@@ -79,6 +81,7 @@ func (s Services) Objects() []restate.ServiceDefinition {
 		Checkin{Backend: s.Backend}.Definition(),
 		Team{Backend: s.Backend}.Definition(),
 		LateScratch{Backend: s.Backend}.Definition(),
+		Facts{Backend: s.Backend}.Definition(),
 		Calendar{DataPlatform: s.DataPlatform, Backend: s.Backend, Metrics: s.Metrics}.Definition(),
 		Night{DataPlatform: s.DataPlatform}.Definition(),
 		Morning{DataPlatform: s.DataPlatform}.Definition(),
