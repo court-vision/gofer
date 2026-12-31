@@ -2,6 +2,8 @@ package flows
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +50,26 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 	}
 	if calls := fake.callsFor("41"); len(calls) != 3 {
 		t.Fatalf("calls = %v", calls)
+	}
+}
+
+// What the user chose for a full lineup reaches the backend's row as it was sent: a field that the types here
+// didn't know would be dropped on the way without a word.
+func TestAPickupsStartIsPassedOn(t *testing.T) {
+	var body []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	var cmd backend.SchedulePickup
+	if err := json.Unmarshal([]byte(`{"add_name": "Victor Wembanyama", "start_over_idle": true}`), &cmd); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = NewBackend(srv.URL, "tok", nil).WritePickup(context.Background(), "41", cmd)
+	var sent map[string]any
+	if err := json.Unmarshal(body, &sent); err != nil || sent["start_over_idle"] != true {
+		t.Fatalf("sent %s (%v)", body, err)
 	}
 }
 
