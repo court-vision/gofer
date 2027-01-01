@@ -440,7 +440,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Facts` ([`facts.go`](internal/flows/facts.go)) | none: it keeps nothing | none: a look tells it what came in (`take`) | none: it asks the backend whose teams that is about, and tells each |
 | `Team` ([`team.go`](internal/flows/team.go)) | the id of a team somebody saved | `look` (it was added, or its check-in ended) | the backend does what is due on it (its daily actions, its lineup before the first tip, one of Dime's check-ins) and records what came in about its players |
 | `Account` ([`account.go`](internal/flows/account.go)) | a user's id | `save`: settings, stored in one step, after which what they decide looks again | none |
-| `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time | asks ESPN whether the league has changed, and keeps our copy of it |
+| `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time. `moved`: somebody here has made a move in it | asks ESPN whether the league has changed, and keeps our copy of it |
 | `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's), `metrics` (the metrics proxy's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
 
 One handler runs at a time per key, so a cancel waits for a running attempt. The steps are the backend's
@@ -691,6 +691,7 @@ data platform's own words, the object keeps it unread, and only an answer moves 
 ```
  somebody opens a team's page ──► backend ── open, good for 6 min ──► League/{id} ── a look, with the mark ──► data platform
                                   (once a minute while they do)           │           POST /v1/internal/flows/leagues/{league}/look
+                                  (a move made here: once ESPN has it) ───┤
                                                                           ├─ again in 10 s, or in 15 min once nobody has it open
                                                                           └─ a new version of our copy ──► live wire ──► the open pages
 ```
@@ -698,11 +699,14 @@ data platform's own words, the object keeps it unread, and only an answer moves 
 ESPN can't tell us when a league changes, so each league that somebody here has a team in is asked about on a beat of its
 own. The data platform asks ESPN whether anything has changed since its last read (nearly always no: an empty answer),
 stores what has in our one copy of the league (`league.league_copies`), and says when to ask again. How often is its to
-decide; the object holds the timer, its own notes on the last check of the copy (the mark), and until when somebody has
-the league open.
+decide; the object holds the timer, its own notes on the last check of the copy (the mark), until when somebody has the
+league open, and from when on ESPN's answers have the last move made here.
 
 - **A page draws from the copy** only when it was checked in the last seconds. The first page after a while reads ESPN
   itself, and its word that the league is open has the copy ready for the next one.
+- **A move made here** (`moved`) has the league looked at two and a half seconds later, when ESPN's answers are sure to have it,
+  in place of the look that was timed. Until that look the league's pages read ESPN themselves, so a word that is lost costs
+  them nothing but time.
 - **The pages that show it** hear of a new version of the copy from the live wire (see **The live wire**), and read the
   league again. Handing it over is part of the look's one call and no step of the handler's.
 - **A league that nobody has opened yet** gets its first time from the list that is read when this service starts and once

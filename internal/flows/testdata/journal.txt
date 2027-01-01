@@ -97,6 +97,14 @@ LateScratch.Fire
   once("answer")
   timer.next(answer.DueAt, unanswered)
 
+League.Moved
+  checkCommand(l.DataPlatform.Token, backend.LeagueObject, backend.LeagueMovedCommand)
+  restate.Get(movedKey)
+  if
+    restate.Set(movedKey, *at)
+  restate.Clear(stoppedKey)
+  timer.arm(at)
+
 League.Open
   checkCommand(l.DataPlatform.Token, backend.LeagueObject, backend.LeagueOpenCommand)
   restate.Get(openKey)
@@ -409,6 +417,7 @@ timer.took
   backend.LaneObject, backend.LaneStartCommand: Lane.Start
   backend.LaneObject, fireHandler: Lane.Fire
   backend.LaneObject, timeHandler: timer.Time
+  backend.LeagueObject, backend.LeagueMovedCommand: League.Moved
   backend.LeagueObject, backend.LeagueOpenCommand: League.Open
   backend.LeagueObject, fireHandler: looker.fire
   backend.LeagueObject, timeHandler: timer.Time
@@ -452,6 +461,7 @@ timer.took
   backend.LaneChangeCommand = "change"
   backend.LaneObject = "Lane"
   backend.LaneStartCommand = "start"
+  backend.LeagueMovedCommand = "moved"
   backend.LeagueObject = "League"
   backend.LeagueOpenCommand = "open"
   backend.PickupCancelCommand = "cancel"
@@ -479,6 +489,7 @@ timer.took
   markKey = "mark"
   memoryKey = "memory"
   missedKey = "missed"
+  movedKey = "moved_at"
   openKey = "open_until"
   passesKey = "passes"
   pipelinesKey = "pipelines"

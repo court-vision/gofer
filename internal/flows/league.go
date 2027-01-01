@@ -17,6 +17,9 @@ import (
 // that comes while the last still holds only makes it hold longer, unless an operator
 // has cancelled a look since: then nothing is timed, and the word times it again.
 //
+// moved is the backend's word that somebody here has made a move in the league, and from
+// when on ESPN's answers have it. The league is looked at then.
+//
 // The look has the data platform ask ESPN whether anything has changed, store what has,
 // and answer with when to ask again: in seconds while the league is open, and otherwise
 // in minutes. How often is the data platform's to say. A league nobody has opened yet is
@@ -31,10 +34,13 @@ type League struct {
 	Retry        Retry                       // after a look the data platform didn't answer
 }
 
-const openKey = "open_until" // until when somebody has the league open, as the last word of it said
+const (
+	openKey  = "open_until" // until when somebody has the league open, as the last word of it said
+	movedKey = "moved_at"   // from when on ESPN's answers have the last move made here
+)
 
 // LeagueHandlers is every handler the object serves.
-var LeagueHandlers = append([]string{backend.LeagueOpenCommand}, lookHandlers...)
+var LeagueHandlers = append([]string{backend.LeagueOpenCommand, backend.LeagueMovedCommand}, lookHandlers...)
 
 func (l League) timer() timer { return timer{object: backend.LeagueObject, retry: l.Retry} }
 
@@ -59,6 +65,7 @@ func (l League) Definition() restate.ServiceDefinition {
 		persistent, restate.WithJournalRetention(beatRetention),
 	).
 		Handler(backend.LeagueOpenCommand, restate.NewObjectHandler(l.Open)).
+		Handler(backend.LeagueMovedCommand, restate.NewObjectHandler(l.Moved)).
 		Handler(fireHandler, restate.NewObjectHandler(look.fire, lookOptions(leagueTimeout)...)).
 		Handler(timeHandler, restate.NewObjectHandler(look.timer.Time, restate.WithIngressPrivate(true)))
 }
@@ -89,4 +96,25 @@ func (l League) Open(ctx restate.ObjectContext, said backend.OpenLeague) (backen
 		return backend.Told{DueAt: &due}, err
 	}
 	return backend.Told{}, nil // looked at every few seconds already
+}
+
+// Moved takes the word that somebody here has made a move in the league. It has to be
+// signed, as Open's. The next look is at the time it gives, whatever was timed: a sooner
+// one could still get ESPN's answer from before the move, and a later one would leave the
+// open pages without it until then. The words of two moves can come in either order, so it
+// is the latest of the times given that counts.
+func (l League) Moved(ctx restate.ObjectContext, said backend.LeagueMoved) (backend.Told, error) {
+	if err := checkCommand(ctx, l.DataPlatform.Token, backend.LeagueObject, backend.LeagueMovedCommand); err != nil {
+		return backend.Told{}, err
+	}
+	at, err := restate.Get[*time.Time](ctx, movedKey)
+	if err != nil {
+		return backend.Told{}, err
+	}
+	if at == nil || said.LookAt.After(*at) {
+		at = &said.LookAt
+		restate.Set(ctx, movedKey, *at)
+	}
+	restate.Clear(ctx, stoppedKey)
+	return backend.Told{DueAt: at}, l.timer().arm(ctx, at)
 }
