@@ -423,7 +423,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 
 | Object | Key | Commands (the backend sends them, but for the ones that say otherwise) | What `fire`, its timer, does |
 |---|---|---|---|
-| `Pickups` ([`pickups.go`](internal/flows/pickups.go)) | a team's id | `take` (store a pickup and have it timed), `cancel` (call one off), in the order the team asked | none |
+| `Pickups` ([`pickups.go`](internal/flows/pickups.go)) | a team's id | `take` (store a pickup and have it timed), `cancel` (call one off), in the order the team asked. A stored one's time waits in the same line | none |
 | `Pickup` ([`pickup.go`](internal/flows/pickup.go)) | a pickup's id | none: a `Pickups` or a `Lane` sends it its time. `schedule` and `cancel` are from before `Pickups`, and go once nothing sends them | one attempt at the pickup |
 | `Lane` ([`lane.go`](internal/flows/lane.go)) | a team's id | `start`, `change` (pause, resume, stop, where its owner hears of it) | the team's due decisions, all together; a switch is a pickup, whose own object is sent its time |
 | `Ask` ([`ask.go`](internal/flows/ask.go)) | a team's id | `schedule`, `cancel`, `look` (a check-in on the team ended: the asks waiting for it can go) | starts the team's asks that are due |
@@ -446,7 +446,8 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 
 One handler runs at a time per key. So a lane's change or an ask's cancel waits for a running attempt, and a team's pickups are
 stored and called off in the order they were asked for. Calling a pickup off doesn't wait for an attempt at it, which runs
-under the pickup's own key: the backend then answers `in_progress`, and the attempt goes on. The steps are the backend's
+under the pickup's own key: the backend then answers `in_progress`, and the attempt goes on. But one called off before it
+was stored is never made: its time goes to the pickup through the team's line too, behind that cancel. The steps are the backend's
 and the data platform's routes (`/v1/internal/flows/...`, pipeline token): every business outcome is a 200
 answer that says when the object is due next, so a step is tried again only when the call itself failed: until it is
 answered for a pickup's write or cancel, and twelve seconds for a lane's or an ask's (past its caller's

@@ -2,6 +2,7 @@ package flows
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
@@ -11,7 +12,8 @@ import (
 
 // Pickups is where a team's pickups come in, keyed by the team, so that what the
 // team asks for is done in order: a pickup called off right after it was asked for
-// is stored first and then cancelled.
+// is stored first and then cancelled. Its time goes the same way (Stored), behind a
+// cancel that was in line by then, so one that is due the moment it is stored isn't made first.
 //
 // Restate's "accepted" is the backend's yes to the person. The backend waits a
 // moment longer for the answer, and then not any more, so each command is brought to
@@ -39,7 +41,15 @@ const (
 )
 
 // PickupsHandlers is every handler the object serves.
-var PickupsHandlers = backend.PickupsCommands
+var PickupsHandlers = append(slices.Clone(backend.PickupsCommands), storedHandler)
+
+const storedHandler = "stored" // told by take that a pickup was stored, and when it is due
+
+// pickupDue is what Stored takes: a pickup that was stored, and when its first attempt is due.
+type pickupDue struct {
+	PickupID backend.PickupID `json:"pickup_id"`
+	Due
+}
 
 // Definition is what the flows service serves.
 func (p Pickups) Definition() restate.ServiceDefinition {
@@ -49,7 +59,8 @@ func (p Pickups) Definition() restate.ServiceDefinition {
 		persistent, restate.WithIdempotencyRetention(keyRetention),
 	).
 		Handler(backend.PickupsTakeCommand, restate.NewObjectHandler(p.Take)).
-		Handler(backend.PickupsCancelCommand, restate.NewObjectHandler(p.Cancel))
+		Handler(backend.PickupsCancelCommand, restate.NewObjectHandler(p.Cancel)).
+		Handler(storedHandler, restate.NewObjectHandler(p.Stored, restate.WithIngressPrivate(true)))
 }
 
 // Take stores the pickup and has it timed. It answers as the backend's step does: stored,
@@ -67,9 +78,16 @@ func (p Pickups) Take(ctx restate.ObjectContext, cmd backend.TakePickup) (backen
 		return backend.PickupAnswer{}, err
 	}
 	if answer.Outcome == backend.PickupOutcomeStored && answer.DueAt != nil {
-		sendTime(ctx, backend.PickupObject, id, *answer.DueAt)
+		restate.ObjectSend(ctx, backend.PickupsObject, restate.Key(ctx), storedHandler).Send(pickupDue{PickupID: cmd.PickupID, Due: Due{DueAt: *answer.DueAt}})
 	}
 	return answer, nil
+}
+
+// Stored gives a stored pickup's object its time. Whoever called it off before it was stored was told that it will
+// be off, so its cancel, in line since then, has come first: the pickup then finds its row cancelled and ends.
+func (p Pickups) Stored(ctx restate.ObjectContext, stored pickupDue) (restate.Void, error) {
+	sendTime(ctx, backend.PickupObject, strconv.Itoa(int(stored.PickupID)), stored.DueAt)
+	return restate.Void{}, nil
 }
 
 // Cancel calls a pickup off, and has its timer dropped once the row says so.

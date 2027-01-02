@@ -234,17 +234,16 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	f.calls = append(f.calls, route+" "+id)
 	var a backend.PickupAnswer
 	refused := 0
-	switch route {
-	case "write":
-		if s := f.scripts["write "+id]; len(s) > 0 { // "refuse:<http code>", the row untouched
-			f.scripts["write "+id] = s[1:]
-			refused, _ = strconv.Atoi(strings.TrimPrefix(s[0], "refuse:"))
-			break
-		}
+	script := route + " " + id // of a write or a cancel: "refuse:<http code>", the row untouched
+	switch s := f.scripts[script]; {
+	case len(s) > 0:
+		f.scripts[script] = s[1:]
+		refused, _ = strconv.Atoi(strings.TrimPrefix(s[0], "refuse:"))
+	case route == "write":
 		a = f.write(id, body)
-	case "cancel":
+	case route == "cancel":
 		a = f.cancel(id, body)
-	case "attempt":
+	case route == "attempt":
 		a, refused = f.attempt(id)
 	}
 	f.mu.Unlock()

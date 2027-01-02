@@ -176,11 +176,14 @@ func TestEndToEnd(t *testing.T) {
 		srv.Close()
 		_, status := handOver(t, team, backend.PickupsTakeCommand, takeCmd(id, team, time.Second), "wemby-0")
 		_, again := handOver(t, team, backend.PickupsTakeCommand, takeCmd(newID(), team, time.Second), "wemby-0")
-		off := newID() // taken and called off before anything is stored
-		another := takeCmd(off, team, time.Minute)
-		another.Pickup.AddPlayerID++
-		handOver(t, team, backend.PickupsTakeCommand, another, "another-0")
-		handOver(t, team, backend.PickupsCancelCommand, backend.CallOffPickup{PickupID: pickupID(off)}, "cancel-"+off)
+		var off []string // taken and called off while nothing was stored, and due by the time it is
+		for range 8 {
+			one, another := newID(), newID()
+			fake.script("cancel "+one, "refuse:503") // its first try misses the backend, as in a deploy
+			handOver(t, another, backend.PickupsTakeCommand, takeCmd(one, another, time.Second), "wemby-0")
+			handOver(t, another, backend.PickupsCancelCommand, backend.CallOffPickup{PickupID: pickupID(one)}, "cancel-"+one)
+			off = append(off, one)
+		}
 		if status != "Accepted" || again != "PreviouslyAccepted" {
 			t.Fatalf("accepted as %q, the same player again as %q", status, again)
 		}
@@ -188,9 +191,11 @@ func TestEndToEnd(t *testing.T) {
 		srv = HTTPServer(flowsAddr, handler)
 		go func() { _ = srv.ListenAndServe() }()
 		waitUntil(t, "the pickup made", func() bool { return fake.status(id) == "executed" })
-		waitUntil(t, "the other one off", func() bool { return fake.status(off) == "cancelled" })
-		if got := fake.callsFor(off); !reflect.DeepEqual(got, []string{"write", "cancel"}) {
-			t.Fatalf("stored, then called off: %v", got)
+		for _, one := range off {
+			waitUntil(t, "the others off", func() bool { return fake.status(one) != "" && fake.status(one) != "pending" })
+			if got := fake.callsFor(one); fake.status(one) != "cancelled" || !reflect.DeepEqual(got[:2], []string{"write", "cancel"}) {
+				t.Errorf("called off before it was stored: %s after %v", fake.status(one), got)
+			}
 		}
 	})
 }
