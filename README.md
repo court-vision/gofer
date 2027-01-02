@@ -458,7 +458,7 @@ row) and `due_at` meanwhile, and each miss logs an error.
 **A pickup is scheduled once Restate has its command.** From then on it will be stored and made, whatever goes down in
 between, so the backend says yes to the person then, and waits two seconds more only to show a refusal while they are
 still looking. `Pickups` therefore never gives up on a step, not even when the backend refuses the call: after a minute each
-further try is a failed run of `scheduled-pickups`, and James hears of it. What the write refuses (that player is scheduled
+further try is a run of `scheduled-pickups`, so James hears of it, and again once one gets there. What the write refuses (that player is scheduled
 already, a stream lane took the player to drop) the backend keeps as a failed pickup and tells its owner. A second client that
 asks for the same player sends the same idempotency key, so Restate itself says at once that it knows the command, also
 while the first isn't stored yet. It knows a key for five minutes after the command is done, and by then the row has changed

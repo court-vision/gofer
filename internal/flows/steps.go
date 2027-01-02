@@ -83,7 +83,7 @@ func (c client) onTheClock(job string) client {
 // toItsEnd is as for a job whose run is the whole step, however often it is asked. Calls a
 // second apart would each count as a run that failed, so that a backend that takes ten
 // seconds to come back would alert about what heals by itself. Only the call that is
-// answered is reported here, and gaveUp tells of a step that ended without one. All of its
+// answered is reported here, and ended tells of a step that ended without one. All of its
 // calls go out as the one request, so its run says what to look for however it ended.
 func (c client) toItsEnd(job, request string) client {
 	c = c.as(job)
@@ -170,8 +170,9 @@ func (c client) do(req *http.Request) (int, []byte, error) {
 	return resp.StatusCode, raw, nil
 }
 
-// gaveUp reports a step that ended without an answer: refused, or asked for as long as it may be.
-func (c client) gaveUp(start time.Time, err error) {
+// ended reports how a step went whose calls aren't reported as they are sent. An error is one that
+// was refused, or asked for as long as it may be.
+func (c client) ended(start time.Time, err error) {
 	status := 0
 	if refused := restate.AsTerminalError(err); refused != nil && refused.Code() >= 400 && refused.Code() < 500 {
 		status = int(refused.Code())
@@ -201,10 +202,12 @@ func (b *Backend) WritePickup(ctx context.Context, pickupID string, cmd backend.
 	return post[backend.PickupAnswer](ctx, b.client, quickTimeout, backend.WritePickupPath(pickupID), cmd)
 }
 
-// PickupUnanswered tells of a pickup that still can't be stored or called off, tried at the time
-// given: a failed run of the pickups' job.
-func (b *Backend) PickupUnanswered(at time.Time, err error) {
-	b.as("scheduled-pickups").gaveUp(at, err)
+// PickupTried says how a try to store a pickup or to call it off went, once its command has gone unanswered for
+// longer than pickupQuiet: a run of the pickups' job. The try that gets there counts too, so that the alert ends with it.
+func (b *Backend) PickupTried(first, at time.Time, err error) {
+	if at.Sub(first) > pickupQuiet {
+		b.as("scheduled-pickups").ended(at, err)
+	}
 }
 
 // CancelPickup cancels the row, if it is the team's and pending.
@@ -270,7 +273,7 @@ func (b *Backend) TakeFacts(ctx context.Context, request string, came backend.Ca
 
 // FactsGivenUp reports what came in that the backend didn't answer for, first asked at start.
 func (b *Backend) FactsGivenUp(request string, start time.Time, err error) {
-	b.toItsEnd(factsJob, request).gaveUp(start, err)
+	b.toItsEnd(factsJob, request).ended(start, err)
 }
 
 const factsJob = "came-in"
@@ -292,7 +295,7 @@ func (b *Backend) RunCheckin(ctx context.Context, checkinID, request string, cmd
 
 // CheckinGivenUp reports a check-in that no call ran to its end: the last ones began at start, and all were sent as request.
 func (b *Backend) CheckinGivenUp(request string, start time.Time, err error) {
-	b.toItsEnd("dime-checkins", request).gaveUp(start, err)
+	b.toItsEnd("dime-checkins", request).ended(start, err)
 }
 
 // SaveSettings stores what a user saved. Its caller waits a little past the time the

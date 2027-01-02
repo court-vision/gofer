@@ -28,7 +28,7 @@ type Pickups struct {
 
 const (
 	// pickupQuiet is how long a command may go without an answer of the backend's before each further
-	// try counts as a failed run of the job: past a deploy of the backend, which heals by itself.
+	// try counts as a run of the job: past a deploy of the backend, which heals by itself.
 	pickupQuiet = time.Minute
 
 	// keyRetention is how long Restate knows a command's idempotency key once the command is done. A
@@ -106,11 +106,9 @@ func (p Pickups) done(ctx restate.ObjectContext, id, name string, step func(rest
 	answer, err := restate.Run(ctx, func(rc restate.RunContext) (backend.PickupAnswer, error) {
 		at := time.Now()
 		answer, err := step(rc)
+		p.Backend.PickupTried(start, at, err)
 		if err == nil {
 			return answer, nil
-		}
-		if at.Sub(start) > pickupQuiet {
-			p.Backend.PickupUnanswered(at, err)
 		}
 		return answer, errors.New(err.Error()) // no terminal error, which a refusal is: that would end it
 	}, restate.WithInitialRetryInterval(200*time.Millisecond), restate.WithRetryIntervalFactor(2),

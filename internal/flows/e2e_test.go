@@ -177,7 +177,9 @@ func TestEndToEnd(t *testing.T) {
 		_, status := handOver(t, team, backend.PickupsTakeCommand, takeCmd(id, team, time.Second), "wemby-0")
 		_, again := handOver(t, team, backend.PickupsTakeCommand, takeCmd(newID(), team, time.Second), "wemby-0")
 		off := newID() // taken and called off before anything is stored
-		handOver(t, team, backend.PickupsTakeCommand, takeCmd(off, team, time.Second), "another-0")
+		another := takeCmd(off, team, time.Minute)
+		another.Pickup.AddPlayerID++
+		handOver(t, team, backend.PickupsTakeCommand, another, "another-0")
 		handOver(t, team, backend.PickupsCancelCommand, backend.CallOffPickup{PickupID: pickupID(off)}, "cancel-"+off)
 		if status != "Accepted" || again != "PreviouslyAccepted" {
 			t.Fatalf("accepted as %q, the same player again as %q", status, again)
@@ -186,7 +188,7 @@ func TestEndToEnd(t *testing.T) {
 		srv = HTTPServer(flowsAddr, handler)
 		go func() { _ = srv.ListenAndServe() }()
 		waitUntil(t, "the pickup made", func() bool { return fake.status(id) == "executed" })
-		waitUntil(t, "the other one off", func() bool { return fake.status(off) == "cancelled" || fake.status(off) == "failed" })
+		waitUntil(t, "the other one off", func() bool { return fake.status(off) == "cancelled" })
 		if got := fake.callsFor(off); !reflect.DeepEqual(got, []string{"write", "cancel"}) {
 			t.Fatalf("stored, then called off: %v", got)
 		}
