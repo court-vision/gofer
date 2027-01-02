@@ -94,6 +94,7 @@ func TestEndToEnd(t *testing.T) {
 	measured := NewMetrics(proxyStub.URL, "metrics-token", reports)
 	pagesTold = &told{}
 	handler, err := server.NewRestate().
+		Bind(Pickups{Backend: steps}.Definition()).
 		Bind(Pickup{Backend: steps, Retry: retry}.Definition()).
 		Bind(Lane{Backend: steps, Retry: retry}.Definition()).
 		Bind(Ask{Backend: steps, Retry: retry}.Definition()).
@@ -128,6 +129,7 @@ func TestEndToEnd(t *testing.T) {
 	// Together, since most of each is waiting for a timer; the outage below needs the service to itself.
 	t.Run("the objects", func(t *testing.T) {
 		for name, test := range map[string]func(*testing.T){
+			"Pickups":     func(t *testing.T) { pickupsEndToEnd(t, fake) },
 			"Pickup":      func(t *testing.T) { pickupEndToEnd(t, fake) },
 			"Lane":        func(t *testing.T) { laneEndToEnd(t, fake) },
 			"Ask":         func(t *testing.T) { askEndToEnd(t, fake) },
@@ -167,6 +169,34 @@ func TestEndToEnd(t *testing.T) {
 		go func() { _ = srv.ListenAndServe() }()
 		waitUntil(t, "the pickup made", func() bool { return fake.status(id) == "executed" })
 		waitUntil(t, "the object cleared", func() bool { return len(objectState(t, id)) == 0 })
+	})
+
+	t.Run("a pickup taken while this service is down is stored and made once it is back", func(t *testing.T) {
+		id, team := newID(), newID()
+		srv.Close()
+		_, status := handOver(t, team, backend.PickupsTakeCommand, takeCmd(id, team, time.Second), "wemby-0")
+		_, again := handOver(t, team, backend.PickupsTakeCommand, takeCmd(newID(), team, time.Second), "wemby-0")
+		var off []string // taken and called off while nothing was stored, and due by the time it is
+		for range 8 {
+			one, another := newID(), newID()
+			fake.script("cancel "+one, "refuse:503") // its first try misses the backend, as in a deploy
+			handOver(t, another, backend.PickupsTakeCommand, takeCmd(one, another, time.Second), "wemby-0")
+			handOver(t, another, backend.PickupsCancelCommand, backend.CallOffPickup{PickupID: pickupID(one)}, "cancel-"+one)
+			off = append(off, one)
+		}
+		if status != "Accepted" || again != "PreviouslyAccepted" {
+			t.Fatalf("accepted as %q, the same player again as %q", status, again)
+		}
+		time.Sleep(4 * time.Second) // past Restate's own two tries
+		srv = HTTPServer(flowsAddr, handler)
+		go func() { _ = srv.ListenAndServe() }()
+		waitUntil(t, "the pickup made", func() bool { return fake.status(id) == "executed" })
+		for _, one := range off {
+			waitUntil(t, "the others off", func() bool { return fake.status(one) != "" && fake.status(one) != "pending" })
+			if got := fake.callsFor(one); fake.status(one) != "cancelled" || !reflect.DeepEqual(got[:2], []string{"write", "cancel"}) {
+				t.Errorf("called off before it was stored: %s after %v", fake.status(one), got)
+			}
+		}
 	})
 }
 

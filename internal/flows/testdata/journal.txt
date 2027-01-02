@@ -159,6 +159,25 @@ Pickup.Schedule
   if
     timer.arm(answer.DueAt)
 
+Pickups.Cancel
+  checkCommand(p.Backend.Token, backend.PickupsObject, backend.PickupsCancelCommand)
+  Pickups.done(id, "cancel")
+  if
+    restate.ObjectSend(backend.PickupObject, id, dropHandler).Send(restate.Void{})
+
+Pickups.Stored
+  sendTime(backend.PickupObject, strconv.Itoa(int(stored.PickupID)), stored.DueAt)
+
+Pickups.Take
+  checkCommand(p.Backend.Token, backend.PickupsObject, backend.PickupsTakeCommand)
+  Pickups.done(id, "write")
+  if
+    restate.ObjectSend(backend.PickupsObject, restate.Key(ctx), storedHandler).Send(pickupDue{PickupID: cmd.PickupID, Due: Due{DueAt: *answer.DueAt}})
+
+Pickups.done
+  restate.Run(restate.WithName("at"))
+  restate.Run(restate.WithName(name))
+
 Pipeline.Run
   Pipeline.see(ask)
   restate.ClearAll()
@@ -426,6 +445,9 @@ timer.took
   backend.PickupObject, dropHandler: timer.Drop
   backend.PickupObject, fireHandler: Pickup.Fire
   backend.PickupObject, timeHandler: timer.Time
+  backend.PickupsObject, backend.PickupsCancelCommand: Pickups.Cancel
+  backend.PickupsObject, backend.PickupsTakeCommand: Pickups.Take
+  backend.PickupsObject, storedHandler: Pickups.Stored
   backend.TeamObject, backend.TeamLookCommand: Team.Look
   backend.TeamObject, fireHandler: Team.Fire
   backend.TeamObject, hearHandler: Team.Hear
@@ -467,6 +489,9 @@ timer.took
   backend.PickupCancelCommand = "cancel"
   backend.PickupObject = "Pickup"
   backend.PickupScheduleCommand = "schedule"
+  backend.PickupsCancelCommand = "cancel"
+  backend.PickupsObject = "Pickups"
+  backend.PickupsTakeCommand = "take"
   backend.TeamLookCommand = "look"
   backend.TeamObject = "Team"
   changeKey = "change"
@@ -497,6 +522,7 @@ timer.took
   restoreHandler = "restore"
   runHandler = "run"
   stoppedKey = "stopped"
+  storedHandler = "stored"
   takeHandler = "take"
   time.Minute = 60000000000
   time.RFC3339 = "2006-01-02T15:04:05Z07:00"

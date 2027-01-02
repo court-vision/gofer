@@ -234,12 +234,16 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	f.calls = append(f.calls, route+" "+id)
 	var a backend.PickupAnswer
 	refused := 0
-	switch route {
-	case "write":
+	script := route + " " + id // of a write or a cancel: "refuse:<http code>", the row untouched
+	switch s := f.scripts[script]; {
+	case len(s) > 0:
+		f.scripts[script] = s[1:]
+		refused, _ = strconv.Atoi(strings.TrimPrefix(s[0], "refuse:"))
+	case route == "write":
 		a = f.write(id, body)
-	case "cancel":
+	case route == "cancel":
 		a = f.cancel(id, body)
-	case "attempt":
+	case route == "attempt":
 		a, refused = f.attempt(id)
 	}
 	f.mu.Unlock()
@@ -252,13 +256,14 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 func (f *fakeBackend) write(id string, body map[string]any) backend.PickupAnswer {
-	if r := f.rows[id]; r != nil {
+	if r := f.rows[id]; r != nil && r.Status != "failed" {
 		return answerOf(backend.PickupOutcomeStored, r, nil)
 	}
 	team, player := int(body["team_id"].(float64)), int(body["add_player_id"].(float64))
 	for _, other := range f.rows {
 		if other.TeamID == team && other.AddPlayerID == player && other.Status == "pending" {
-			return answerOf(backend.PickupOutcomeDuplicate, nil, &backend.PickupRefusal{ErrorCode: "SCHEDULED_PICKUP_DUPLICATE",
+			f.rows[id] = &fakeRow{ID: id, TeamID: team, AddPlayerID: player, Status: "failed"}
+			return answerOf(backend.PickupOutcomeDuplicate, f.rows[id], &backend.PickupRefusal{ErrorCode: "SCHEDULED_PICKUP_DUPLICATE",
 				Message: "A pickup for that player is already scheduled"})
 		}
 	}
@@ -272,7 +277,7 @@ func (f *fakeBackend) cancel(id string, body map[string]any) backend.PickupAnswe
 	if r == nil || r.TeamID != int(body["team_id"].(float64)) {
 		return answerOf(backend.PickupOutcomeNotFound, nil, nil)
 	}
-	if r.Status != "pending" {
+	if r.Status != "pending" && r.Status != "cancelled" {
 		return answerOf(backend.PickupOutcomeNotPending, r, nil)
 	}
 	r.Status = "cancelled"

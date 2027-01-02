@@ -24,6 +24,7 @@ var persistent = restate.WithInvocationRetryPolicy(
 // Handlers is the handlers of each object, and of Facts, which has no key. Only an object that has one for it is given
 // a time (giveTime).
 var Handlers = map[string][]string{
+	backend.PickupsObject:     PickupsHandlers,
 	backend.PickupObject:      PickupHandlers,
 	backend.LaneObject:        LaneHandlers,
 	backend.AskObject:         AskHandlers,
@@ -77,6 +78,7 @@ func Connect(cfg Config, log zerolog.Logger) Services {
 // Objects are the definitions this service serves, over those services' steps.
 func (s Services) Objects() []restate.ServiceDefinition {
 	objects := []restate.ServiceDefinition{
+		Pickups{Backend: s.Backend}.Definition(),
 		Pickup{Backend: s.Backend}.Definition(),
 		Lane{Backend: s.Backend}.Definition(),
 		Ask{Backend: s.Backend}.Definition(),
