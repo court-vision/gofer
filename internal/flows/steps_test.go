@@ -54,8 +54,8 @@ func TestAStepSendsTheTokenAndReadsTheAnswer(t *testing.T) {
 	}
 }
 
-// What the user chose for a full lineup reaches the backend's row as it was sent: a field that the types here
-// didn't know would be dropped on the way without a word.
+// What the user chose, for a full lineup and for a player on waivers, reaches the backend's row as it was sent: a field
+// that the types here didn't know would be dropped on the way without a word.
 func TestAPickupsStartIsPassedOn(t *testing.T) {
 	var body []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,12 +64,12 @@ func TestAPickupsStartIsPassedOn(t *testing.T) {
 	}))
 	defer srv.Close()
 	var cmd backend.SchedulePickup
-	if err := json.Unmarshal([]byte(`{"add_name": "Victor Wembanyama", "start_over_idle": true}`), &cmd); err != nil {
+	if err := json.Unmarshal([]byte(`{"add_name": "Victor Wembanyama", "start_over_idle": true, "claim_on_waivers": true}`), &cmd); err != nil {
 		t.Fatal(err)
 	}
 	_, _ = NewBackend(srv.URL, "tok", nil).WritePickup(context.Background(), "41", cmd)
 	var sent map[string]any
-	if err := json.Unmarshal(body, &sent); err != nil || sent["start_over_idle"] != true {
+	if err := json.Unmarshal(body, &sent); err != nil || sent["start_over_idle"] != true || sent["claim_on_waivers"] != true {
 		t.Fatalf("sent %s (%v)", body, err)
 	}
 }

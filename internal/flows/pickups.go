@@ -90,7 +90,8 @@ func (p Pickups) Stored(ctx restate.ObjectContext, stored pickupDue) (restate.Vo
 	return restate.Void{}, nil
 }
 
-// Cancel calls a pickup off, and has its timer dropped once the row says so.
+// Cancel calls a pickup off, and has its timer dropped once the row says so. One whose waiver claim the
+// provider wouldn't give back (claim_kept) stays as it is, timer and all.
 func (p Pickups) Cancel(ctx restate.ObjectContext, cmd backend.CallOffPickup) (backend.PickupAnswer, error) {
 	if err := checkCommand(ctx, p.Backend.Token, backend.PickupsObject, backend.PickupsCancelCommand); err != nil {
 		return backend.PickupAnswer{}, err

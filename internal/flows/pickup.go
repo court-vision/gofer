@@ -156,8 +156,9 @@ func (p Pickup) Schedule(ctx restate.ObjectContext, cmd backend.SchedulePickup) 
 }
 
 // Cancel cancels the pickup. It answers cancelled, not_pending, in_progress (an
-// attempt's write is out with no answer yet: it can't be called back) or
-// not_found (not this team's, which leaves the object as it is).
+// attempt's write is out with no answer yet: it can't be called back), claim_kept
+// (its waiver claim couldn't be taken back) or not_found (not this team's). The
+// last three leave the object as it is.
 func (p Pickup) Cancel(ctx restate.ObjectContext, cmd backend.CancelPickup) (backend.PickupAnswer, error) {
 	if err := checkCommand(ctx, p.Backend.Token, backend.PickupObject, backend.PickupCancelCommand); err != nil {
 		return backend.PickupAnswer{}, err
