@@ -225,8 +225,8 @@ func (t timer) Drop(ctx restate.ObjectContext, _ restate.Void) (restate.Void, er
 	return restate.Void{}, t.arm(ctx, nil)
 }
 
-// command makes the one step of a command on a team's rows (a lane's, an ask's)
-// and answers what it said, with next left to time what the answer says.
+// command makes the one step of a command from before toTheEnd on a team's rows (a lane's, an
+// ask's) and answers what it said, with next left to time what the answer says.
 //
 // A person waits on it for about fifteen seconds (the backend's
 // RESTATE_TIMEOUT_SECONDS), and each such command says until when it is good, so

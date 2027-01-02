@@ -1,7 +1,6 @@
 package flows
 
 import (
-	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -26,13 +25,18 @@ func takeCmd(id, team string, in time.Duration) backend.TakePickup {
 	return backend.TakePickup{PickupID: pickupID(id), Pickup: scheduleCmd(backend.TeamID(n), in)}
 }
 
-// handOver sends a team's command the way the backend does, without waiting for it to run: what Restate
-// calls the invocation, and whether it took it now or had it already.
+// handOver sends a team's command to Pickups (handOverTo).
 func handOver(t *testing.T, team, handler string, body any, key string) (string, string) {
 	t.Helper()
+	return handOverTo(t, backend.PickupsObject, team, handler, body, key)
+}
+
+// handOverTo sends a team's command the way the backend does, without waiting for it to run: what Restate
+// calls the invocation, and whether it took it now or had it already.
+func handOverTo(t *testing.T, object, team, handler string, body any, key string) (string, string) {
+	t.Helper()
 	raw, _ := json.Marshal(body)
-	status, out := sendTo(t, backend.PickupsObject, team, handler+"/send", raw, key,
-		ingress.SignCommand(testToken, backend.PickupsObject, team, handler, raw))
+	status, out := sendTo(t, object, team, handler+"/send", raw, key, ingress.SignCommand(testToken, object, team, handler, raw))
 	var taken struct {
 		InvocationID string `json:"invocationId"`
 		Status       string `json:"status"`
@@ -43,20 +47,26 @@ func handOver(t *testing.T, team, handler string, body any, key string) (string,
 	return taken.InvocationID, taken.Status
 }
 
-// cameTo waits a while for what an invocation answers, as the backend does; false when it hasn't ended.
+// cameTo waits a while for what a command of Pickups answers (endOf).
 func cameTo(t *testing.T, invocation string, wait time.Duration) (backend.PickupAnswer, bool) {
 	t.Helper()
+	return endOf[backend.PickupAnswer](t, invocation, wait)
+}
+
+// endOf waits a while for what an invocation answers, as the backend does; false when it hasn't ended.
+func endOf[A any](t *testing.T, invocation string, wait time.Duration) (A, bool) {
+	t.Helper()
+	var a A
 	resp, err := (&http.Client{Timeout: wait}).Get(ingressAt + "/restate/attach/" + invocation)
 	if err != nil {
-		return backend.PickupAnswer{}, false
+		return a, false
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return backend.PickupAnswer{}, false
+		return a, false
 	}
-	var a backend.PickupAnswer
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(bytes.NewReader(raw)).Decode(&a) != nil {
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(raw, &a) != nil {
 		t.Fatalf("attach: %d %s", resp.StatusCode, raw)
 	}
 	return a, true

@@ -204,16 +204,16 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	}
 }
 
-// A pickup that the backend doesn't take alerts only past a deploy's length, and the try that gets there ends the alert.
-func TestAPickupThatCantBeStoredIsMeasuredOnceItIsLate(t *testing.T) {
+// A command that the backend doesn't take alerts only past a deploy's length, and the try that gets there ends the alert.
+func TestACommandThatCantBeStoredIsMeasuredOnceItIsLate(t *testing.T) {
 	b := NewBackend("http://backend", "tok", reporter.New(zerolog.Nop()))
 	runs := measuredRuns(t)
 	now, down := time.Now(), errors.New("no answer")
 	for _, since := range []time.Duration{0, 30 * time.Second, 2 * time.Minute, 3 * time.Minute} {
-		b.PickupTried(now.Add(-since), now, down)
+		b.tried(pickupsJob, now.Add(-since), now, down)
 	}
-	b.PickupTried(now.Add(-4*time.Minute), now, nil)
-	b.PickupTried(now, now, nil) // one stored at once is no run
+	b.tried(pickupsJob, now.Add(-4*time.Minute), now, nil)
+	b.tried(pickupsJob, now, now, nil) // one stored at once is no run
 	if got, want := runs(), []string{"scheduled-pickups failed: no answer", "scheduled-pickups failed: no answer", "scheduled-pickups ok"}; !slices.Equal(got, want) {
 		t.Fatalf("measured %q, want %q", got, want)
 	}

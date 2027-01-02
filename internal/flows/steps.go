@@ -202,11 +202,18 @@ func (b *Backend) WritePickup(ctx context.Context, pickupID string, cmd backend.
 	return post[backend.PickupAnswer](ctx, b.client, quickTimeout, backend.WritePickupPath(pickupID), cmd)
 }
 
-// PickupTried says how a try to store a pickup or to call it off went, once its command has gone unanswered for
-// longer than pickupQuiet: a run of the pickups' job. The try that gets there counts too, so that the alert ends with it.
-func (b *Backend) PickupTried(first, at time.Time, err error) {
-	if at.Sub(first) > pickupQuiet {
-		b.as("scheduled-pickups").ended(at, err)
+// What a command's tries count as once it is late (tried), and the looks at the same rows.
+const (
+	pickupsJob = "scheduled-pickups"
+	lanesJob   = "stream-lanes"
+	asksJob    = "dime-asks"
+)
+
+// tried says how a try at a command's step went, once the command has gone unanswered for longer than
+// commandQuiet: a run of its job. The try that gets there counts too, so that the alert ends with it.
+func (b *Backend) tried(job string, first, at time.Time, err error) {
+	if at.Sub(first) > commandQuiet {
+		b.as(job).ended(at, err)
 	}
 }
 
@@ -217,25 +224,40 @@ func (b *Backend) CancelPickup(ctx context.Context, pickupID string, cmd backend
 
 // AttemptPickup makes one attempt at the row, if it is due.
 func (b *Backend) AttemptPickup(ctx context.Context, pickupID string) (backend.PickupAnswer, error) {
-	return post[backend.PickupAnswer](ctx, b.as("scheduled-pickups"), attemptTimeout, backend.AttemptPickupPath(pickupID), struct{}{})
+	return post[backend.PickupAnswer](ctx, b.as(pickupsJob), attemptTimeout, backend.AttemptPickupPath(pickupID), struct{}{})
 }
 
-// StartLane stores the checked lane under its id (an upsert).
+// WriteLane stores the checked lane under its id (an upsert).
+func (b *Backend) WriteLane(ctx context.Context, teamID string, cmd backend.TakeLane) (backend.LaneAnswer, error) {
+	return post[backend.LaneAnswer](ctx, b.client, quickTimeout, backend.WriteLanePath(teamID), cmd)
+}
+
+// UpdateLane pauses, resumes or stops a lane, or changes where its owner hears of it.
+func (b *Backend) UpdateLane(ctx context.Context, teamID string, cmd backend.UpdateLane) (backend.LaneAnswer, error) {
+	return post[backend.LaneAnswer](ctx, b.client, quickTimeout, backend.UpdateLanePath(teamID), cmd)
+}
+
+// StartLane is WriteLane for a command from before TakeLane.
 func (b *Backend) StartLane(ctx context.Context, teamID string, cmd backend.StartLane) (backend.LaneAnswer, error) {
 	return post[backend.LaneAnswer](ctx, b.client, quickTimeout, backend.StartLanePath(teamID), cmd)
 }
 
-// ChangeLane pauses, resumes or stops a lane, or changes where its owner hears of it.
+// ChangeLane is UpdateLane for a command from before it.
 func (b *Backend) ChangeLane(ctx context.Context, teamID string, cmd backend.ChangeLane) (backend.LaneAnswer, error) {
 	return post[backend.LaneAnswer](ctx, b.client, quickTimeout, backend.ChangeLanePath(teamID), cmd)
 }
 
 // DecideLanes makes the team's due decisions.
 func (b *Backend) DecideLanes(ctx context.Context, teamID string) (backend.LaneAnswer, error) {
-	return post[backend.LaneAnswer](ctx, b.as("stream-lanes"), decideTimeout, backend.DecideLanesPath(teamID), struct{}{})
+	return post[backend.LaneAnswer](ctx, b.as(lanesJob), decideTimeout, backend.DecideLanesPath(teamID), struct{}{})
 }
 
-// StoreAsk stores the checked ask under its id (an upsert).
+// WriteAsk stores the checked ask under its id (an upsert).
+func (b *Backend) WriteAsk(ctx context.Context, teamID string, cmd backend.TakeAsk) (backend.AskAnswer, error) {
+	return post[backend.AskAnswer](ctx, b.client, quickTimeout, backend.WriteAskPath(teamID), cmd)
+}
+
+// StoreAsk is WriteAsk for a command from before TakeAsk.
 func (b *Backend) StoreAsk(ctx context.Context, teamID string, cmd backend.ScheduleAsk) (backend.AskAnswer, error) {
 	return post[backend.AskAnswer](ctx, b.client, quickTimeout, backend.StoreAskPath(teamID), cmd)
 }
@@ -247,7 +269,7 @@ func (b *Backend) CancelAsk(ctx context.Context, teamID string, cmd backend.Canc
 
 // RunAsks starts the team's asks that are due.
 func (b *Backend) RunAsks(ctx context.Context, teamID string) (backend.AskAnswer, error) {
-	return post[backend.AskAnswer](ctx, b.as("dime-asks"), runTimeout, backend.RunAsksPath(teamID), struct{}{})
+	return post[backend.AskAnswer](ctx, b.as(asksJob), runTimeout, backend.RunAsksPath(teamID), struct{}{})
 }
 
 // ReadTimers lists every timer the rows call for.
