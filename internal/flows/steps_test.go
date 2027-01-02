@@ -143,7 +143,7 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	others.answers(backend.AnswerLateScratchPath(), backend.ScratchAnswer{Outcome: backend.ScratchOutcomeAnswered})
 	others.answers(backend.LookAtTeamPath("7"), backend.TeamAnswer{Did: "nothing due"})
 	others.answers(backend.TakeFactsPath(), backend.FactsAnswer{Did: "2 teams"})
-	others.answers(backend.SaveSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
+	others.answers(backend.WriteSettingsPath("11"), backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved})
 	others.answers("/v1/rerun", bare(`{"new_prices":true}`))
 	others.answers(backend.DecideLanesPath("7"), backend.LaneAnswer{Outcome: backend.LaneOutcomeLooked})
 	others.answers(backend.RunCheckinPath("31"), backend.CheckinAnswer{Outcome: backend.CheckinOutcomeDone})
@@ -191,7 +191,7 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	if ran, err := services.Backend.RunCheckin(ctx, "31", "r-31", backend.RunCheckin{}); err != nil || ran.Outcome != backend.CheckinOutcomeDone {
 		t.Fatalf("the check-in = %+v, %v", ran, err)
 	}
-	if _, err := services.Backend.SaveSettings(ctx, "11", backend.SaveSettings{GoodUntil: time.Now().Add(time.Minute)}); err != nil {
+	if _, err := services.Backend.WriteSettings(ctx, "11", backend.TakeSettings{}); err != nil {
 		t.Fatal(err)
 	}
 

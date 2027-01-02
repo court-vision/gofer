@@ -204,9 +204,10 @@ func (b *Backend) WritePickup(ctx context.Context, pickupID string, cmd backend.
 
 // What a command's tries count as once it is late (tried), and the looks at the same rows.
 const (
-	pickupsJob = "scheduled-pickups"
-	lanesJob   = "stream-lanes"
-	asksJob    = "dime-asks"
+	pickupsJob  = "scheduled-pickups"
+	lanesJob    = "stream-lanes"
+	asksJob     = "dime-asks"
+	settingsJob = "settings"
 )
 
 // tried says how a try at a command's step went, once the command has gone unanswered for longer than
@@ -320,7 +321,12 @@ func (b *Backend) CheckinGivenUp(request string, start time.Time, err error) {
 	b.toItsEnd("dime-checkins", request).ended(start, err)
 }
 
-// SaveSettings stores what a user saved. Its caller waits a little past the time the
+// WriteSettings stores what a user saved, once.
+func (b *Backend) WriteSettings(ctx context.Context, userID string, cmd backend.TakeSettings) (backend.SettingsAnswer, error) {
+	return post[backend.SettingsAnswer](ctx, b.client, quickTimeout, backend.WriteSettingsPath(userID), cmd)
+}
+
+// SaveSettings is WriteSettings for a command from before TakeSettings. Its caller waits a little past the time the
 // save is good until, so the call is given that long and a second for its answer.
 func (b *Backend) SaveSettings(ctx context.Context, userID string, cmd backend.SaveSettings) (backend.SettingsAnswer, error) {
 	limit := min(time.Until(cmd.GoodUntil)+time.Second, quickTimeout)

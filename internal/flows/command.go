@@ -37,10 +37,10 @@ func checkCommand(ctx restate.ObjectContext, token, object, handler string) erro
 	return nil
 }
 
-// Restate's "accepted" is the backend's yes to the person: a pickup, a lane, an ask, or a
-// change to one, will be stored. The backend waits a moment longer for the answer, to show a
+// Restate's "accepted" is the backend's yes to the person: a pickup, a lane, an ask, a
+// change to one, or settings will be stored. The backend waits a moment longer for the answer, to show a
 // refusal while they are still looking, and then not any more. So a command is brought to its
-// end whatever happens (toTheEnd), in the order that its team sent them.
+// end whatever happens (toTheEnd), in the order that its team (or for settings, its user) sent them.
 
 const (
 	// commandQuiet is how long a command may go without an answer of the backend's before each further

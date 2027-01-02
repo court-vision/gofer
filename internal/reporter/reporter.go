@@ -23,7 +23,7 @@ var runs = metrics.New(metrics.Spec{
 		failing(10, "night-prices"), // after each rerun of the engine: a miss costs the Model page one bar
 		// One run an attempt, and a failed one is tried again within minutes
 		// (team-looks: a look at a team, of all the teams' together)
-		failing(5, "scheduled-pickups", "stream-lanes", "dime-asks", "team-looks"),
+		failing(5, "scheduled-pickups", "stream-lanes", "dime-asks", "settings", "team-looks"),
 		failing(1, "came-in"), // whose team it is about, asked for up to two hours before it is a failed run
 		// The flows' looks: one that isn't answered is tried again after 30 s, then a minute, two, four and every five
 		failing(3, "availability", "daily-rankings", "data-quality", "day-turn", "dime-checkins", "engine-rerun", "late-scratch",

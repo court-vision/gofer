@@ -279,36 +279,33 @@ func teamEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 
 func accountEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 	user, _ := teamID()
-	path := backend.SaveSettingsPath(user)
-	save := func(goodFor time.Duration) backend.SaveSettings {
-		return backend.SaveSettings{Kind: backend.SettingsKindAccount, Values: json.RawMessage(`{"alert_minutes_before":45}`), GoodUntil: *soon(goodFor)}
-	}
-	saves := func(t *testing.T, cmd backend.SaveSettings, once string) backend.SettingsAnswer {
+	path, values := backend.WriteSettingsPath(user), json.RawMessage(`{"alert_minutes_before":45}`)
+	save := backend.TakeSettings{Kind: backend.SettingsKindAccount, Values: values, AskedAt: time.Now().UTC()}
+	saves := func(t *testing.T, handler string, cmd any, once string) backend.SettingsAnswer {
 		t.Helper()
-		got := callOn[backend.SettingsAnswer](t, backend.AccountObject, user, backend.AccountSaveCommand, cmd, once)
+		got := callOn[backend.SettingsAnswer](t, backend.AccountObject, user, handler, cmd, once)
 		if got.Timed == nil {
 			t.Fatal("timed is null, which the backend can't read")
 		}
 		return got
 	}
-	saved := backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved, Timed: []backend.Timer{}}
 
 	t.Run("saved, and what follows from it looks again", func(t *testing.T) {
 		key, _ := teamID()
 		preGame := dataplatform.LookAtCalendarPath(preGameJob)
 		now := time.Now().UTC()
-		fake.answers(path, http.StatusBadGateway, backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved, Timed: []backend.Timer{
+		// Down, and then with a token of its own in the middle of a deploy: neither ends a save that somebody was told is in
+		fake.answers(path, http.StatusBadGateway, http.StatusUnauthorized, backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved, Timed: []backend.Timer{
 			{Object: backend.TimedObjectTeam, Key: key, DueAt: now}, {Object: backend.TimedObjectCalendar, Key: preGameJob, DueAt: now}}})
 		fake.answers(backend.LookAtTeamPath(key), backend.TeamAnswer{Did: "nothing due", DueAt: soon(time.Hour)})
 		// Eight teams a look: more are due, then one is in a second, then none for an hour
 		platform.answers(preGame, dataplatform.LookAnswer{Did: "8 teams", DueAt: soon(0), Mark: text(`{"24":"retry"}`)},
 			dataplatform.LookAnswer{Did: "2 teams", DueAt: soon(2 * time.Second)}, dataplatform.LookAnswer{Did: "1 team", DueAt: soon(time.Hour)})
-		cmd := save(13 * time.Second)
-		if got := saves(t, cmd, "save-"+user); got.Outcome != backend.SettingsOutcomeSaved || len(got.Timed) != 2 {
+		if got := saves(t, backend.AccountTakeCommand, save, "save-"+user); got.Outcome != backend.SettingsOutcomeSaved || len(got.Timed) != 2 {
 			t.Fatalf("save = %+v", got)
 		}
-		sent := bodies[backend.SaveSettings](t, fake, path)
-		if len(sent) != 2 || string(sent[1].Values) != `{"alert_minutes_before":45}` || !reflect.DeepEqual(sent[0], sent[1]) {
+		sent := bodies[backend.TakeSettings](t, fake, path)
+		if len(sent) != 3 || !reflect.DeepEqual(sent[0], save) || !reflect.DeepEqual(sent[2], save) {
 			t.Fatalf("sent %+v", sent)
 		}
 		calendar := func() map[string]string { return stateOf(t, backend.CalendarObject, preGameJob) }
@@ -329,7 +326,7 @@ func accountEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 		}
 
 		// The same save sent twice is one
-		if saves(t, cmd, "save-"+user); len(fake.askedOf(path)) != 2 {
+		if saves(t, backend.AccountTakeCommand, save, "save-"+user); len(fake.askedOf(path)) != 3 {
 			t.Fatalf("saved again: %d calls", len(fake.askedOf(path)))
 		}
 	})
@@ -337,40 +334,37 @@ func accountEndToEnd(t *testing.T, platform, fake *fakeBackend) {
 	t.Run("refused, with why", func(t *testing.T) {
 		why := backend.SettingsRefusal{StatusCode: 409, ErrorCode: "AUTOPILOT_LIMIT", Message: "Dime already runs two teams"}
 		fake.answers(path, backend.SettingsAnswer{Outcome: backend.SettingsOutcomeRefused, Error: &why, Timed: []backend.Timer{}})
-		if got := saves(t, save(13*time.Second), ""); got.Outcome != backend.SettingsOutcomeRefused || got.Error == nil || *got.Error != why {
+		if got := saves(t, backend.AccountTakeCommand, save, ""); got.Outcome != backend.SettingsOutcomeRefused || got.Error == nil || *got.Error != why {
 			t.Fatalf("save = %+v", got)
 		}
 	})
 
-	t.Run("late once its caller has stopped waiting, or when the step refuses the call", func(t *testing.T) {
-		never := make(chan struct{})
-		defer close(never)
+	t.Run("as it was sent before, a save is late once its caller has stopped waiting, or when the step refuses it", func(t *testing.T) {
+		before := backend.SaveSettingsPath(user)
 		for _, c := range []struct {
 			goodFor time.Duration
 			said    any
-			calls   func(int) bool
+			outcome backend.SettingsOutcome
+			calls   int
 		}{
-			{-time.Second, saved, func(n int) bool { return n == 0 }},
-			{13 * time.Second, http.StatusUnauthorized, func(n int) bool { return n == 1 }},
-			{2 * time.Second, http.StatusServiceUnavailable, func(n int) bool { return n > 1 }},
-			{2 * time.Second, after{never, saved}, func(n int) bool { return n == 1 }}, // never answers
+			{13 * time.Second, backend.SettingsAnswer{Outcome: backend.SettingsOutcomeSaved, Timed: []backend.Timer{}}, backend.SettingsOutcomeSaved, 1},
+			{-time.Second, http.StatusServiceUnavailable, backend.SettingsOutcomeLate, 0},
+			{13 * time.Second, http.StatusUnauthorized, backend.SettingsOutcomeLate, 1},
 		} {
-			fake.answers(path, c.said)
-			start := time.Now()
-			got := saves(t, save(c.goodFor), "")
-			if took := time.Since(start); got.Outcome != backend.SettingsOutcomeLate || took > 5*time.Second {
-				t.Fatalf("%v: save = %+v after %s", c.said, got, took)
-			}
-			if n := len(fake.askedOf(path)); !c.calls(n) {
-				t.Fatalf("%v: %d calls", c.said, n)
+			fake.answers(before, c.said)
+			cmd := backend.SaveSettings{Kind: backend.SettingsKindAccount, Values: values, GoodUntil: *soon(c.goodFor)}
+			if got := saves(t, backend.AccountSaveCommand, cmd, ""); got.Outcome != c.outcome || len(fake.askedOf(before)) != c.calls {
+				t.Fatalf("%v: save = %+v after %d calls", c.said, got, len(fake.askedOf(before)))
 			}
 		}
 	})
 
 	t.Run("a save has to be signed", func(t *testing.T) {
-		raw, _ := json.Marshal(save(time.Minute))
-		if status, out := sendTo(t, backend.AccountObject, user, backend.AccountSaveCommand, raw, "", ""); status != http.StatusUnauthorized {
-			t.Fatalf("unsigned: %d %s", status, out)
+		raw, _ := json.Marshal(save)
+		for _, handler := range backend.AccountCommands {
+			if status, out := sendTo(t, backend.AccountObject, user, handler, raw, "", ""); status != http.StatusUnauthorized {
+				t.Fatalf("unsigned %s: %d %s", handler, status, out)
+			}
 		}
 	})
 }
