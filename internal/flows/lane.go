@@ -13,8 +13,10 @@ import (
 // Lane is a team's stream lanes, keyed by the team: its due decisions are made
 // together (they share the week's adds), so they share one timer.
 //
-// start and change are the desk's commands: the step stores the lane or changes
-// it, and answers when the team's next decision is due. fire makes the decisions
+// take and update are the desk's commands, each brought to its end whatever happens (toTheEnd):
+// the step stores the lane or changes it, and answers when the team's next decision is due. The
+// backend sends take under an idempotency key that names the spot, so a second client that starts a lane
+// on it gets Restate's "previously accepted" at once. fire makes the decisions
 // that are due. A decision that switches players stores a pickup, which has a
 // Pickup object of its own, so every answer lists the pickups the team's lanes
 // have waiting and each is sent its time; the ones a pause or a stop called off
@@ -23,6 +25,9 @@ import (
 // Every answer is the whole of what the team has waiting, as the database has
 // it, so whichever step ran last leaves the right timers, and one that ran twice
 // leaves the same.
+//
+// start and change are take and update as they were while the backend waited until the lane was
+// stored. They go once nothing sends them.
 type Lane struct {
 	Backend *Backend
 	Retry   Retry // after a look the backend didn't answer
@@ -40,11 +45,38 @@ func (l Lane) Definition() restate.ServiceDefinition {
 			"stops them, and makes their decisions when they are due."),
 		persistent,
 	).
+		Handler(backend.LaneTakeCommand, restate.NewObjectHandler(l.Take, restate.WithIdempotencyRetention(keyRetention))).
+		Handler(backend.LaneUpdateCommand, restate.NewObjectHandler(l.Update)).
 		Handler(backend.LaneStartCommand, restate.NewObjectHandler(l.Start)).
 		Handler(backend.LaneChangeCommand, restate.NewObjectHandler(l.Change)).
 		Handler(fireHandler, restate.NewObjectHandler(l.Fire, restate.WithIngressPrivate(true),
 			restate.WithInactivityTimeout(decideTimeout+time.Minute))).
 		Handler(timeHandler, restate.NewObjectHandler(l.timer().Time, restate.WithIngressPrivate(true)))
+}
+
+// Take stores the lane and times the team's next decision. It answers as the backend's step
+// does: stored, or why not (that spot is streamed already, the team has as many lanes as it may),
+// and then the row is kept as an ended lane.
+func (l Lane) Take(ctx restate.ObjectContext, cmd backend.TakeLane) (backend.LaneAnswer, error) {
+	if err := checkCommand(ctx, l.Backend.Token, backend.LaneObject, backend.LaneTakeCommand); err != nil {
+		return backend.LaneAnswer{}, err
+	}
+	team := restate.Key(ctx)
+	return l.done(ctx)(toTheEndAndTimed(ctx, l.timer(), l.Backend, lanesJob, "write", func(rc context.Context) (backend.LaneAnswer, error) {
+		return l.Backend.WriteLane(rc, team, cmd)
+	}, laneDue))
+}
+
+// Update pauses, resumes or stops a lane, or changes where its owner hears of
+// it, and times what is left.
+func (l Lane) Update(ctx restate.ObjectContext, cmd backend.UpdateLane) (backend.LaneAnswer, error) {
+	if err := checkCommand(ctx, l.Backend.Token, backend.LaneObject, backend.LaneUpdateCommand); err != nil {
+		return backend.LaneAnswer{}, err
+	}
+	team := restate.Key(ctx)
+	return l.done(ctx)(toTheEndAndTimed(ctx, l.timer(), l.Backend, lanesJob, "update", func(rc context.Context) (backend.LaneAnswer, error) {
+		return l.Backend.UpdateLane(rc, team, cmd)
+	}, laneDue))
 }
 
 // Start stores the lane and times the team's next decision.

@@ -37,6 +37,13 @@ func startCmd(team backend.TeamID) backend.StartLane {
 		GoodUntil: time.Now().UTC().Add(13 * time.Second)}
 }
 
+// laneCmd is startCmd for a lane that is taken (TakeLane).
+func laneCmd(id backend.LaneID) backend.TakeLane {
+	return backend.TakeLane{LaneID: id, UserID: 11, HolderPlayerID: 4594268, HolderName: "Anthony Edwards",
+		StartPeriod: 64, StartDate: "2026-12-23", EndPeriod: 70, EndDate: "2026-12-29", FirstDecisionAt: time.Now().UTC(),
+		Notify: backend.LaneNotifyEmail, Projection: json.RawMessage(`{"gain":4.0}`), Others: []backend.LanePlan{}}
+}
+
 // dueIn is how far off the time in an object's state is (0: it has none).
 func dueIn(state map[string]string) time.Duration {
 	at, err := time.Parse(`"`+time.RFC3339+`"`, state["due_at"])
@@ -100,6 +107,61 @@ func laneEndToEnd(t *testing.T, fake *fakeBackend) {
 		waitUntil(t, "both objects cleared", func() bool { return len(state(key)) == 0 && len(objectState(t, pickup)) == 0 })
 	})
 
+	t.Run("taken: stored whatever the backend answers first, then decided at its time", func(t *testing.T) {
+		key, _ := teamID()
+		fake.answers(backend.WriteLanePath(key), http.StatusServiceUnavailable, http.StatusUnauthorized, http.StatusUnprocessableEntity,
+			laneAnswer(backend.LaneOutcomeStored, soon(3*time.Second), nil))
+		fake.answers(backend.DecideLanesPath(key), laneAnswer(backend.LaneOutcomeLooked, nil, nil))
+		taken, _ := handOverTo(t, backend.LaneObject, key, backend.LaneTakeCommand, laneCmd(1), "4594268-0")
+		if _, ended := endOf[backend.LaneAnswer](t, taken, 300*time.Millisecond); ended {
+			t.Fatal("it ended before the backend took it")
+		}
+		got, _ := endOf[backend.LaneAnswer](t, taken, 10*time.Second)
+		if got.Outcome != backend.LaneOutcomeStored || string(got.Lane) != `{"id":1,"value":40.50}` {
+			t.Fatalf("take = %+v", got)
+		}
+		waitUntil(t, "the decision made", func() bool { return len(fake.askedOf(backend.DecideLanesPath(key))) == 1 })
+		waitUntil(t, "the object cleared", func() bool { return len(state(key)) == 0 })
+		if got := fake.askedOf(backend.WriteLanePath(key)); len(got) != 4 {
+			t.Fatalf("the write was sent %d times", len(got))
+		}
+	})
+
+	t.Run("the same spot from a second client is known at once, and the lane that is refused leaves the team's timer", func(t *testing.T) {
+		key, _ := teamID()
+		fake.answers(backend.WriteLanePath(key), http.StatusServiceUnavailable, laneAnswer(backend.LaneOutcomeStored, soon(time.Hour), nil),
+			laneAnswer(backend.LaneOutcomeLimit, soon(time.Hour), nil))
+		handOverTo(t, backend.LaneObject, key, backend.LaneTakeCommand, laneCmd(1), "4594268-0")
+		if _, status := handOverTo(t, backend.LaneObject, key, backend.LaneTakeCommand, laneCmd(2), "4594268-0"); status != "PreviouslyAccepted" {
+			t.Fatalf("the same spot again: %s", status)
+		}
+		taken, _ := handOverTo(t, backend.LaneObject, key, backend.LaneTakeCommand, laneCmd(3), "6450-0")
+		if got, _ := endOf[backend.LaneAnswer](t, taken, 10*time.Second); got.Outcome != backend.LaneOutcomeLimit {
+			t.Fatalf("one too many = %+v", got)
+		}
+		if at := dueIn(state(key)); at < 50*time.Minute {
+			t.Fatalf("due in %s", at)
+		}
+	})
+
+	t.Run("a stop sent before the lane is stored comes after it, and before its first decision", func(t *testing.T) {
+		key, _ := teamID()
+		stopped := backend.LaneStatusEnded
+		fake.answers(backend.WriteLanePath(key), http.StatusServiceUnavailable, http.StatusServiceUnavailable, laneAnswer(backend.LaneOutcomeStored, soon(0), nil))
+		fake.answers(backend.UpdateLanePath(key), http.StatusServiceUnavailable, laneAnswer(backend.LaneOutcomeChanged, nil, nil))
+		fake.answers(backend.DecideLanesPath(key), laneAnswer(backend.LaneOutcomeLooked, nil, nil))
+		handOverTo(t, backend.LaneObject, key, backend.LaneTakeCommand, laneCmd(1), "4594268-0")
+		taken, _ := handOverTo(t, backend.LaneObject, key, backend.LaneUpdateCommand, backend.UpdateLane{LaneID: 1, Status: &stopped}, "")
+		if got, _ := endOf[backend.LaneAnswer](t, taken, 10*time.Second); got.Outcome != backend.LaneOutcomeChanged {
+			t.Fatalf("stop = %+v", got)
+		}
+		waitUntil(t, "the object cleared", func() bool { return len(state(key)) == 0 })
+		time.Sleep(time.Second)
+		if got := fake.askedOf(backend.DecideLanesPath(key)); len(got) != 0 {
+			t.Fatalf("a lane that was stopped was decided %d times", len(got))
+		}
+	})
+
 	t.Run("a start the backend never answered is looked at again", func(t *testing.T) {
 		key, team := teamID()
 		fake.answers(backend.StartLanePath(key), http.StatusUnprocessableEntity) // terminal: not tried twice
@@ -130,6 +192,7 @@ func laneEndToEnd(t *testing.T, fake *fakeBackend) {
 }
 
 func askEndToEnd(t *testing.T, fake *fakeBackend) {
+	t.Run("taken, and called off while it isn't stored yet", func(t *testing.T) { askTakenAndCalledOff(t, fake) })
 	key, team := teamID()
 	answer := func(outcome backend.AskOutcome, due *time.Time) backend.AskAnswer {
 		return backend.AskAnswer{Outcome: outcome, DueAt: due}
@@ -163,6 +226,38 @@ func askEndToEnd(t *testing.T, fake *fakeBackend) {
 		t.Fatalf("cancel = %+v", got)
 	}
 	waitUntil(t, "the asks left timed", func() bool { return state()["timer"] != "" })
+}
+
+// An ask that is due the moment it is stored, and called off before that: both are brought to their end, in the order they
+// were sent, and the ask never runs. One that isn't called off does.
+func askTakenAndCalledOff(t *testing.T, fake *fakeBackend) {
+	key, _ := teamID()
+	state := func() map[string]string { return stateOf(t, backend.AskObject, key) }
+	ask := func(id backend.AskID) backend.TakeAsk {
+		return backend.TakeAsk{AskID: id, UserID: 11, ConversationID: 7, What: "Start Wemby if he plays", DueAt: *soon(0), Move: json.RawMessage(`{"kind":"lineup"}`)}
+	}
+	fake.answers(backend.WriteAskPath(key), http.StatusServiceUnavailable, http.StatusNotFound, http.StatusServiceUnavailable,
+		backend.AskAnswer{Outcome: backend.AskOutcomeStored, DueAt: soon(0)})
+	fake.answers(backend.CancelAskPath(key), http.StatusBadGateway, backend.AskAnswer{Outcome: backend.AskOutcomeCancelled})
+	fake.answers(backend.RunAsksPath(key), backend.AskAnswer{Outcome: backend.AskOutcomeLooked})
+	handOverTo(t, backend.AskObject, key, backend.AskTakeCommand, ask(5), "ask-5")
+	taken, _ := handOverTo(t, backend.AskObject, key, backend.AskCallOffCommand, backend.CancelAsk{AskID: 5}, "")
+	if got, _ := endOf[backend.AskAnswer](t, taken, 10*time.Second); got.Outcome != backend.AskOutcomeCancelled {
+		t.Fatalf("call off = %+v", got)
+	}
+	waitUntil(t, "the object cleared", func() bool { return len(state()) == 0 })
+	time.Sleep(time.Second)
+	if got := fake.askedOf(backend.RunAsksPath(key)); len(got) != 0 {
+		t.Fatalf("an ask that was called off ran %d times", len(got))
+	}
+	writes := fake.askedOf(backend.WriteAskPath(key))
+	if len(writes) != 4 || !strings.Contains(writes[3], `"move":{"kind":"lineup"}`) {
+		t.Fatalf("written as %q", writes)
+	}
+
+	handOverTo(t, backend.AskObject, key, backend.AskTakeCommand, ask(6), "ask-6")
+	waitUntil(t, "the look at its time", func() bool { return len(fake.askedOf(backend.RunAsksPath(key))) == 1 })
+	waitUntil(t, "the object cleared", func() bool { return len(state()) == 0 })
 }
 
 func checkinEndToEnd(t *testing.T, fake *fakeBackend) {

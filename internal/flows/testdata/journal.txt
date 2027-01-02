@@ -4,6 +4,10 @@ Account.Save
   for
     giveTime(string(due.Object), due.Key, due.DueAt)
 
+Ask.CallOff
+  checkCommand(a.Backend.Token, backend.AskObject, backend.AskCallOffCommand)
+  toTheEndAndTimed(a.timer(), a.Backend, asksJob, "cancel", askDue)
+
 Ask.Cancel
   checkCommand(a.Backend.Token, backend.AskObject, backend.AskCancelCommand)
   command(a.timer(), "cancel", askDue)
@@ -21,6 +25,10 @@ Ask.Look
 Ask.Schedule
   checkCommand(a.Backend.Token, backend.AskObject, backend.AskScheduleCommand)
   command(a.timer(), "store", askDue)
+
+Ask.Take
+  checkCommand(a.Backend.Token, backend.AskObject, backend.AskTakeCommand)
+  toTheEndAndTimed(a.timer(), a.Backend, asksJob, "write", askDue)
 
 Ask.run
   once("run")
@@ -80,6 +88,16 @@ Lane.Start
   checkCommand(l.Backend.Token, backend.LaneObject, backend.LaneStartCommand)
   Lane.done()
   command(l.timer(), "start", laneDue)
+
+Lane.Take
+  checkCommand(l.Backend.Token, backend.LaneObject, backend.LaneTakeCommand)
+  Lane.done()
+  toTheEndAndTimed(l.timer(), l.Backend, lanesJob, "write", laneDue)
+
+Lane.Update
+  checkCommand(l.Backend.Token, backend.LaneObject, backend.LaneUpdateCommand)
+  Lane.done()
+  toTheEndAndTimed(l.timer(), l.Backend, lanesJob, "update", laneDue)
 
 Lane.done
   timePickups(answer)
@@ -161,7 +179,7 @@ Pickup.Schedule
 
 Pickups.Cancel
   checkCommand(p.Backend.Token, backend.PickupsObject, backend.PickupsCancelCommand)
-  Pickups.done(id, "cancel")
+  toTheEnd(p.Backend, pickupsJob, "cancel")
   if
     restate.ObjectSend(backend.PickupObject, id, dropHandler).Send(restate.Void{})
 
@@ -170,13 +188,9 @@ Pickups.Stored
 
 Pickups.Take
   checkCommand(p.Backend.Token, backend.PickupsObject, backend.PickupsTakeCommand)
-  Pickups.done(id, "write")
+  toTheEnd(p.Backend, pickupsJob, "write")
   if
     restate.ObjectSend(backend.PickupsObject, restate.Key(ctx), storedHandler).Send(pickupDue{PickupID: cmd.PickupID, Due: Due{DueAt: *answer.DueAt}})
-
-Pickups.done
-  restate.Run(restate.WithName("at"))
-  restate.Run(restate.WithName(name))
 
 Pipeline.Run
   Pipeline.see(ask)
@@ -408,6 +422,16 @@ timer.took
   restate.Get(timerKey)
   restate.Clear(timerKey)
 
+toTheEnd
+  restate.Run(restate.WithName("at"))
+  restate.Run(restate.WithName(step))
+
+toTheEndAndTimed
+  toTheEnd(b, job, step, call)
+  restate.Clear(missedKey)
+  restate.Clear(stoppedKey)
+  timer.arm(next(answer))
+
 (the function that serves each handler)
   FactsService, takeHandler: Facts.Take
   LateScratchObject, changedHandler: LateScratch.Changed
@@ -423,9 +447,11 @@ timer.took
   TimersObject, fireHandler: Timers.Fire
   TimersObject, restoreHandler: Timers.Restore
   backend.AccountObject, backend.AccountSaveCommand: Account.Save
+  backend.AskObject, backend.AskCallOffCommand: Ask.CallOff
   backend.AskObject, backend.AskCancelCommand: Ask.Cancel
   backend.AskObject, backend.AskLookCommand: Ask.Look
   backend.AskObject, backend.AskScheduleCommand: Ask.Schedule
+  backend.AskObject, backend.AskTakeCommand: Ask.Take
   backend.AskObject, fireHandler: Ask.Fire
   backend.AskObject, timeHandler: timer.Time
   backend.CalendarObject, backend.CalendarLookCommand: Calendar.Look
@@ -434,6 +460,8 @@ timer.took
   backend.CheckinObject, backend.CheckinRunCommand: Checkin.Run
   backend.LaneObject, backend.LaneChangeCommand: Lane.Change
   backend.LaneObject, backend.LaneStartCommand: Lane.Start
+  backend.LaneObject, backend.LaneTakeCommand: Lane.Take
+  backend.LaneObject, backend.LaneUpdateCommand: Lane.Update
   backend.LaneObject, fireHandler: Lane.Fire
   backend.LaneObject, timeHandler: timer.Time
   backend.LeagueObject, backend.LeagueMovedCommand: League.Moved
@@ -470,12 +498,15 @@ timer.took
   PlanObject = "Plan"
   QueueObject = "Queue"
   TimersObject = "Timers"
+  asksJob = "dime-asks"
   backend.AccountObject = "Account"
   backend.AccountSaveCommand = "save"
+  backend.AskCallOffCommand = "call_off"
   backend.AskCancelCommand = "cancel"
   backend.AskLookCommand = "look"
   backend.AskObject = "Ask"
   backend.AskScheduleCommand = "schedule"
+  backend.AskTakeCommand = "take"
   backend.CalendarLookCommand = "look"
   backend.CalendarObject = "Calendar"
   backend.CheckinObject = "Checkin"
@@ -483,6 +514,8 @@ timer.took
   backend.LaneChangeCommand = "change"
   backend.LaneObject = "Lane"
   backend.LaneStartCommand = "start"
+  backend.LaneTakeCommand = "take"
+  backend.LaneUpdateCommand = "update"
   backend.LeagueMovedCommand = "moved"
   backend.LeagueObject = "League"
   backend.LeagueOpenCommand = "open"
@@ -509,6 +542,7 @@ timer.took
   hearHandler = "hear"
   heardKey = "heard"
   ingress.EngineKey = "nba"
+  lanesJob = "stream-lanes"
   lastKey = "last"
   linesKey = "lines_at"
   markKey = "mark"
@@ -517,6 +551,7 @@ timer.took
   movedKey = "moved_at"
   openKey = "open_until"
   passesKey = "passes"
+  pickupsJob = "scheduled-pickups"
   pipelinesKey = "pipelines"
   restKey = "rest_until"
   restoreHandler = "restore"
