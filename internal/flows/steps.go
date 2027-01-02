@@ -201,6 +201,12 @@ func (b *Backend) WritePickup(ctx context.Context, pickupID string, cmd backend.
 	return post[backend.PickupAnswer](ctx, b.client, quickTimeout, backend.WritePickupPath(pickupID), cmd)
 }
 
+// PickupUnanswered tells of a pickup that still can't be stored or called off, tried at the time
+// given: a failed run of the pickups' job.
+func (b *Backend) PickupUnanswered(at time.Time, err error) {
+	b.as("scheduled-pickups").gaveUp(at, err)
+}
+
 // CancelPickup cancels the row, if it is the team's and pending.
 func (b *Backend) CancelPickup(ctx context.Context, pickupID string, cmd backend.CancelPickup) (backend.PickupAnswer, error) {
 	return post[backend.PickupAnswer](ctx, b.client, quickTimeout, backend.CancelPickupPath(pickupID), cmd)

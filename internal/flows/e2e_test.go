@@ -94,6 +94,7 @@ func TestEndToEnd(t *testing.T) {
 	measured := NewMetrics(proxyStub.URL, "metrics-token", reports)
 	pagesTold = &told{}
 	handler, err := server.NewRestate().
+		Bind(Pickups{Backend: steps}.Definition()).
 		Bind(Pickup{Backend: steps, Retry: retry}.Definition()).
 		Bind(Lane{Backend: steps, Retry: retry}.Definition()).
 		Bind(Ask{Backend: steps, Retry: retry}.Definition()).
@@ -128,6 +129,7 @@ func TestEndToEnd(t *testing.T) {
 	// Together, since most of each is waiting for a timer; the outage below needs the service to itself.
 	t.Run("the objects", func(t *testing.T) {
 		for name, test := range map[string]func(*testing.T){
+			"Pickups":     func(t *testing.T) { pickupsEndToEnd(t, fake) },
 			"Pickup":      func(t *testing.T) { pickupEndToEnd(t, fake) },
 			"Lane":        func(t *testing.T) { laneEndToEnd(t, fake) },
 			"Ask":         func(t *testing.T) { askEndToEnd(t, fake) },
@@ -167,6 +169,27 @@ func TestEndToEnd(t *testing.T) {
 		go func() { _ = srv.ListenAndServe() }()
 		waitUntil(t, "the pickup made", func() bool { return fake.status(id) == "executed" })
 		waitUntil(t, "the object cleared", func() bool { return len(objectState(t, id)) == 0 })
+	})
+
+	t.Run("a pickup taken while this service is down is stored and made once it is back", func(t *testing.T) {
+		id, team := newID(), newID()
+		srv.Close()
+		_, status := handOver(t, team, backend.PickupsTakeCommand, takeCmd(id, team, time.Second), "wemby-0")
+		_, again := handOver(t, team, backend.PickupsTakeCommand, takeCmd(newID(), team, time.Second), "wemby-0")
+		off := newID() // taken and called off before anything is stored
+		handOver(t, team, backend.PickupsTakeCommand, takeCmd(off, team, time.Second), "another-0")
+		handOver(t, team, backend.PickupsCancelCommand, backend.CallOffPickup{PickupID: pickupID(off)}, "cancel-"+off)
+		if status != "Accepted" || again != "PreviouslyAccepted" {
+			t.Fatalf("accepted as %q, the same player again as %q", status, again)
+		}
+		time.Sleep(4 * time.Second) // past Restate's own two tries
+		srv = HTTPServer(flowsAddr, handler)
+		go func() { _ = srv.ListenAndServe() }()
+		waitUntil(t, "the pickup made", func() bool { return fake.status(id) == "executed" })
+		waitUntil(t, "the other one off", func() bool { return fake.status(off) == "cancelled" || fake.status(off) == "failed" })
+		if got := fake.callsFor(off); !reflect.DeepEqual(got, []string{"write", "cancel"}) {
+			t.Fatalf("stored, then called off: %v", got)
+		}
 	})
 }
 

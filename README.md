@@ -412,18 +412,19 @@ teams a change is about).
 
 ```
 the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an id from the table's sequence)
-                                            │  POST Pickup/{id}/schedule (idempotency-key), waits
+                                            │  POST Pickups/{team}/take/send (idempotency-key): once Restate has it, it is scheduled
                                             ▼
                                          restate (Dockerfile.restate) ── calls ──► flows (cmd/flows)
                                                                                      │ step "write": POST backend /v1/internal/flows/pickups/{id}/write
-                                                                                     │ then a delayed "fire" to itself, for the first attempt
+                                                                                     │ then the time of its first attempt, to Pickup/{id}, whose timer is a delayed "fire" to itself
                                          ... at that time ...                        │ step "attempt": POST .../attempt
                                                                                      ▼ still pending: "fire" again at its retry time; ended: cleared
 ```
 
 | Object | Key | Commands (the backend sends them, but for the ones that say otherwise) | What `fire`, its timer, does |
 |---|---|---|---|
-| `Pickup` ([`pickup.go`](internal/flows/pickup.go)) | a pickup's id | `schedule`, `cancel` | one attempt at the pickup |
+| `Pickups` ([`pickups.go`](internal/flows/pickups.go)) | a team's id | `take` (store a pickup and have it timed), `cancel` (call one off), in the order the team asked | none |
+| `Pickup` ([`pickup.go`](internal/flows/pickup.go)) | a pickup's id | none: a `Pickups` or a `Lane` sends it its time. `schedule` and `cancel` are from before `Pickups`, and go once nothing sends them | one attempt at the pickup |
 | `Lane` ([`lane.go`](internal/flows/lane.go)) | a team's id | `start`, `change` (pause, resume, stop, where its owner hears of it) | the team's due decisions, all together; a switch is a pickup, whose own object is sent its time |
 | `Ask` ([`ask.go`](internal/flows/ask.go)) | a team's id | `schedule`, `cancel`, `look` (a check-in on the team ended: the asks waiting for it can go) | starts the team's asks that are due |
 | `Checkin` ([`checkin.go`](internal/flows/checkin.go)) | one of Dime's check-ins (its id) | `run`: the whole check-in, in one step that is asked again when it breaks off | none |
@@ -445,9 +446,8 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 
 One handler runs at a time per key, so a cancel waits for a running attempt. The steps are the backend's
 and the data platform's routes (`/v1/internal/flows/...`, pipeline token): every business outcome is a 200
-answer that says when the object is due next, so a step is tried again only when the call itself failed: three
-tries for a cancel,
-backoff up to six hours for a pickup's write, and twelve seconds for a lane's or an ask's (past its caller's
+answer that says when the object is due next, so a step is tried again only when the call itself failed: until it is
+answered for a pickup's write or cancel, and twelve seconds for a lane's or an ask's (past its caller's
 wait the step would only answer `late`; the object then looks again soon, since it can't know whether the
 write got in). A timer's look is one call: one that fails (the backend down, or refusing the call) is
 timed again for later, 30 seconds out and doubling to five minutes, for as long as it keeps failing, so the
@@ -455,9 +455,16 @@ object is free for a command the moment a call ends and never loses its timer; t
 backend answers settles a pickup past its deadline. The object's state shows `missed` (failed looks in a
 row) and `due_at` meanwhile, and each miss logs an error.
 
-The backend waits on a command only so long. If a pickup's answer doesn't come, it settles the pickup in
-the database itself (the row if the write got in, otherwise a cancelled row under its id that a late write
-finds and leaves untimed); a lane's start or an ask is good until its caller stops waiting, and then the
+**A pickup is scheduled once Restate has its command.** From then on it will be stored and made, whatever goes down in
+between, so the backend says yes to the person then, and waits two seconds more only to show a refusal while they are
+still looking. `Pickups` therefore never gives up on a step, not even when the backend refuses the call: after a minute each
+further try is a failed run of `scheduled-pickups`, and James hears of it. What the write refuses (that player is scheduled
+already, a stream lane took the player to drop) the backend keeps as a failed pickup and tells its owner. A second client that
+asks for the same player sends the same idempotency key, so Restate itself says at once that it knows the command, also
+while the first isn't stored yet. It knows a key for five minutes after the command is done, and by then the row has changed
+the next one.
+
+A lane's start or an ask isn't there yet: it is good until its caller stops waiting, and then the
 database says whether it got in. So the desk and the object always agree.
 
 Settings are the same the other way round: a save the flows don't answer with `saved` or `refused` in time (`late`,
@@ -509,7 +516,7 @@ Who can do what on the private network. Restate has no authentication of its own
 its admin API (by design: its docs leave that to the network), and Railway's private network reaches
 every service in the project. So the checks are ours:
 
-- A command (a pickup's `schedule`, a lane's `start`, a night's `state`, a source's `tick`) runs only when the backend or the
+- A command (a team's `take`, a lane's `start`, a night's `state`, a source's `tick`) runs only when the backend or the
   clock signed it: the `x-cv-command` header is `v1=` and the HMAC-SHA256, under the pipeline token, of
   `{Object}/{key}/{handler}`, a newline and the body as sent (`internal/ingress`). Anything else is
   a terminal 401 before any step, so a service without the token can't reach the step routes through flows.
@@ -530,7 +537,7 @@ command from the desk still works on it. Its timer comes back when `Timers/rows/
 (`Timers/game-nights/restore` for a night, a morning, a job of the calendar or a league, `Timers/metrics/restore`
 for the metrics proxy's jobs), which the next deploy of this service does by itself, and so does the next turn of the day (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
 
-Deploys: an invocation can outlive a deploy (the write retries for up to six hours), and Restate retries it
+Deploys: an invocation can outlive a deploy (a pickup's write is tried until it is answered), and Restate retries it
 at the same address, so it replays its journal on the new build. It has to come to the same steps there, in the same
 order. So a change to what a handler that is live does is a new handler under a new name, with the old one kept until
 nothing in flight uses it: another step, order, name or input, a step taken under another condition, a return before
