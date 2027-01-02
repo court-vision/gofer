@@ -13,7 +13,8 @@ import (
 	restate "github.com/restatedev/sdk-go"
 )
 
-// A night's and a morning's pipelines, run by three objects that know none of them by name:
+// A night's and a morning's pipelines, and those of a past night that somebody wants to have again
+// (backfill/2026-12-20), run by three objects that know none of them by name:
 //
 //	Plan/night/2026-12-28                      reads what there is to run and has each of it run once those
 //	                                           before it are done, until all are or the plan closes
@@ -27,19 +28,28 @@ import (
 //
 // These calls live for as long as the plan is open: a night's for four hours or so, a morning's for a day
 // if need be. Their steps are never changed in place (README, "Deploys").
+//
+// A night's plan gets its time from the night itself (night.go), and a morning's from the calendar and the list of
+// times. A backfill is started by a command of the data platform's.
 
-// PlanObject has no command: only the other flows, and the list of times, send it its time.
 const (
-	PlanObject     = string(dataplatform.TimedObjectPlan)
+	PlanObject     = dataplatform.PlanObject
 	PipelineObject = "Pipeline"
 	QueueObject    = "Queue"
 )
 
 const runHandler = "run"
 
+// The lists there are, by the data platform's names.
+const (
+	nightPlan    = "night"
+	morningPlan  = "morning"
+	backfillPlan = "backfill"
+)
+
 // The handlers each object serves.
 var (
-	PlanHandlers     = slices.Clone(lookHandlers)
+	PlanHandlers     = append(slices.Clone(dataplatform.PlanCommands), lookHandlers...)
 	PipelineHandlers = []string{runHandler}
 	QueueHandlers    = []string{runHandler}
 )
@@ -63,8 +73,9 @@ const (
 	tooLate dataplatform.Outcome = "too_late"  // the plan closed before its turn came: it wasn't run
 )
 
-// State keys of a plan, for anyone who asks in Restate's UI why a pipeline didn't run (closedKey as well).
+// State keys of a plan, for anyone who asks in Restate's UI why a pipeline didn't run.
 const (
+	closedKey    = "closed"    // it was seen through, or stopped: no time starts it again, only a command does
 	pipelinesKey = "pipelines" // what each comes to, by name (Ended)
 	lastKey      = "last"      // of a Pipeline: its last run (Ended)
 )
@@ -76,7 +87,7 @@ type Ended struct {
 	Next    *time.Time           `json:"next,omitzero"`
 }
 
-// Plan is what a night or a morning has to run, keyed by the list's name and its date.
+// Plan is what a night, a morning or a backfill has to run, keyed by the list's name and its date.
 type Plan struct {
 	DataPlatform *DataPlatform
 	Waits        Waits
@@ -88,11 +99,29 @@ func (p Plan) timer() timer { return timer{object: PlanObject, retry: p.Waits.Lo
 func (p Plan) Definition() restate.ServiceDefinition {
 	return restate.NewObject(PlanObject,
 		restate.WithDocumentation("The pipelines of a night or a morning, keyed by the list's name and its date "+
-			"(night/2026-12-28): each is run once those before it are done, until all are or the plan closes."),
+			"(night/2026-12-28): each is run once those before it are done, until all are or the plan closes. "+
+			"backfill/2026-12-20 is a past night's, run again."),
 		persistent,
 	).
+		Handler(dataplatform.PlanStartCommand, restate.NewObjectHandler(p.Start)).
 		Handler(fireHandler, restate.NewObjectHandler(p.Fire, restate.WithIngressPrivate(true))).
 		Handler(timeHandler, restate.NewObjectHandler(p.Time, restate.WithIngressPrivate(true)))
+}
+
+// Start runs the plan from the beginning now, also one that has closed. It has to be signed: a plan is an hour of
+// calls to the NBA and ESPN. One that comes while the plan is under way waits for it here, and runs it once more.
+func (p Plan) Start(ctx restate.ObjectContext, said dataplatform.StartPlan) (dataplatform.Taken, error) {
+	if err := checkCommand(ctx, p.DataPlatform.Token, PlanObject, dataplatform.PlanStartCommand); err != nil {
+		return dataplatform.Taken{}, err
+	}
+	restate.Clear(ctx, closedKey)
+	restate.Clear(ctx, pipelinesKey)
+	due, err := p.timer().now(ctx)
+	if err != nil {
+		return dataplatform.Taken{}, err
+	}
+	ctx.Log().Info("asked to start", "key", restate.Key(ctx), "why", said.Why)
+	return dataplatform.Taken{DueAt: &due}, nil
 }
 
 // Time holds a timer for the plan, unless it has closed. One that comes while the plan is under way waits
@@ -342,7 +371,7 @@ type Queue struct{ DataPlatform *DataPlatform }
 // Definition is what the flows service serves.
 func (q Queue) Definition() restate.ServiceDefinition {
 	return restate.NewObject(QueueObject,
-		restate.WithDocumentation("Runs the pipelines of one kind of plan (night, morning), one at a time."),
+		restate.WithDocumentation("Runs the pipelines of one kind of plan (night, morning, backfill), one at a time."),
 		persistent,
 	).
 		Handler(runHandler, restate.NewObjectHandler(q.Run, lookOptions(planTimeout)...))
@@ -378,11 +407,14 @@ func until(at time.Time) time.Duration { return max(time.Until(at), 0) }
 func short(said string) string { return said[:min(len(said), 200)] }
 
 var closes = metrics.New(metrics.Spec{
-	Name: "plan.closed", About: "A night's or a morning's pipelines, once none is tried again", Subject: "plan",
+	Name: "plan.closed", About: "A night's, a morning's or a backfill's pipelines, once none is tried again", Subject: "plan",
 	Alerts: []metrics.InARow{
-		{Count: 1, Subjects: []string{"night"}, Level: metrics.Critical, Title: "A night closed with post-game pipelines that never ran",
+		{Count: 1, Subjects: []string{nightPlan}, Level: metrics.Critical, Title: "A night closed with post-game pipelines that never ran",
 			Do: "Run the ones it names from the Data page, for that date, before the next games tip off. Nothing fills them in " +
 				"later, and season totals taken during the games would be tonight's under the old date."},
+		{Count: 1, Subjects: []string{backfillPlan}, Level: metrics.Warning,
+			Title: "A past night was run again, and some of its pipelines never ran",
+			Do:    "Open the ones it names on the Data page: their runs have the error. Then run the night again there."},
 		{Count: 1, Level: metrics.Warning, Title: "A morning closed with pipelines that never ran",
 			Do: "Open the ones it names on the Data page: their runs have the error. The next morning runs them again."},
 	},

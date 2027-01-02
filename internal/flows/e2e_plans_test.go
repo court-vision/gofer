@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"gofer/internal/ingress"
+
 	measure "github.com/court-vision/moxie/clients/go/metrics"
 	"github.com/court-vision/typestry/go/backend"
 	"github.com/court-vision/typestry/go/dataplatform"
@@ -343,6 +345,42 @@ func plansEndToEnd(t *testing.T, platform *fakePlans, fake *fakeBackend, restart
 		}
 		if got := closed("night", "2026-12-26"); got != nil {
 			t.Fatalf("measured %v", got)
+		}
+	})
+
+	t.Run("a past night is run again as often as somebody asks", func(t *testing.T) {
+		night := "backfill/2026-12-20"
+		until, answer := held(t)
+		platform.has(night, time.Minute, []dataplatform.PlanStep{step("log"), step("lines", "log")}, map[string][]any{"log": {after{until, run(done, nil)}, run(done, nil)}})
+		raw, _ := json.Marshal(dataplatform.StartPlan{Why: "asked for by hand"})
+		for _, signature := range []string{"", ingress.SignCommand(testToken, PlanObject, "backfill/2026-12-21", dataplatform.PlanStartCommand, raw)} {
+			if status, out := sendTo(t, PlanObject, night, dataplatform.PlanStartCommand, raw, "", signature); status != http.StatusUnauthorized {
+				t.Fatalf("signature %q: %d %s", signature, status, out)
+			}
+		}
+		start := func() {
+			t.Helper()
+			if err := ingress.New(ingressAt, testToken).Send(t.Context(), ingress.Message{Object: PlanObject, Key: night,
+				Handler: dataplatform.PlanStartCommand, Body: dataplatform.StartPlan{Why: "asked for by hand"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		start()
+		waitUntil(t, "a run under way", func() bool { return len(platform.of(night)) == 1 })
+		start() // waits for the one that is going
+		answer()
+		waitUntil(t, "it run twice", func() bool { return len(platform.of(night)) == 4 })
+		waitUntil(t, "it closed", isClosed(night))
+		if got := platform.of(night); !reflect.DeepEqual(got, []string{"log", "lines", "log", "lines"}) || platform.readsOf(night) != 2 {
+			t.Fatalf("read %d times, ran %v", platform.readsOf(night), got)
+		}
+		give(night, 0) // a time starts none that has closed
+		time.Sleep(time.Second)
+		start()
+		waitUntil(t, "a closed one run once more", func() bool { return len(platform.of(night)) == 6 })
+		waitUntil(t, "it closed", func() bool { return len(closed("backfill", "2026-12-20")) == 3 })
+		if got := closed("backfill", "2026-12-20"); !reflect.DeepEqual(got, []string{"ok", "ok", "ok"}) || platform.readsOf(night) != 3 {
+			t.Fatalf("read %d times, measured %v", platform.readsOf(night), got)
 		}
 	})
 

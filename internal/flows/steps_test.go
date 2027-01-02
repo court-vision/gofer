@@ -77,7 +77,7 @@ func TestAPickupsStartIsPassedOn(t *testing.T) {
 // Each object serves every command our services send it, and what the flows send
 // each other: no more and no fewer, since registration waits for exactly these.
 func TestTheObjectsServeTheirCommands(t *testing.T) {
-	for leagues, count := range map[bool]int{false: 19, true: 20} {
+	for leagues, count := range map[bool]int{false: 18, true: 19} {
 		services := Connect(Config{Leagues: leagues}, zerolog.Nop())
 		served := map[string][]string{}
 		for _, def := range services.Objects() {
@@ -95,21 +95,20 @@ func TestTheObjectsServeTheirCommands(t *testing.T) {
 
 // The data platform lists the leagues whether or not they are served here.
 func TestALeagueIsTimedOnlyWhereItIsServed(t *testing.T) {
-	list := []dataplatform.Timer{{Object: dataplatform.TimedObjectLeague, Key: "3"}, {Object: dataplatform.TimedObjectNight, Key: "2026-12-25"}}
+	list := []dataplatform.Timer{{Object: dataplatform.TimedObjectLeague, Key: "3"}, {Object: dataplatform.TimedObjectPlan, Key: "night/2026-12-25"}}
 	if got := (Timers{Leagues: true}).served(slices.Clone(list)); len(got) != 2 {
 		t.Fatalf("on: %v", got)
 	}
-	if got := (Timers{}).served(slices.Clone(list)); len(got) != 1 || got[0].Object != dataplatform.TimedObjectNight {
+	if got := (Timers{}).served(slices.Clone(list)); len(got) != 1 || got[0].Object != dataplatform.TimedObjectPlan {
 		t.Fatalf("off: %v", got)
 	}
 }
 
-// Every object the contracts let our services name in a timer takes one, and nothing
-// else does.
+// Every object our services give a time takes one, and nothing else does. (The data platform's contract still
+// lets it name Night and Morning, which it has given none since the plans.)
 func TestWhatTakesATime(t *testing.T) {
 	takes := []string{string(backend.TimedObjectPickup), string(backend.TimedObjectLane), string(backend.TimedObjectAsk),
-		string(backend.TimedObjectCalendar), string(backend.TimedObjectTeam), string(dataplatform.TimedObjectNight),
-		string(dataplatform.TimedObjectMorning), string(dataplatform.TimedObjectSource), string(dataplatform.TimedObjectNewsReader),
+		string(backend.TimedObjectCalendar), string(backend.TimedObjectTeam), string(dataplatform.TimedObjectSource), string(dataplatform.TimedObjectNewsReader),
 		string(dataplatform.TimedObjectLeague), string(dataplatform.TimedObjectPlan)}
 	for _, object := range append(slices.Collect(maps.Keys(Handlers)), "Season") {
 		if got := takesTime(object); got != slices.Contains(takes, object) {
@@ -130,8 +129,8 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 		FeaturesToken: "tok", MetricsURL: there.URL, MetricsToken: "tok"}, zerolog.Nop())
 	ctx, look := context.Background(), dataplatform.Look{}
 
-	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), dataplatform.LookAnswer{Did: "stored the game logs"})
-	platform.answers(dataplatform.LookAtMorningPath("2026-12-23"), http.StatusBadGateway)
+	platform.answers(dataplatform.RunPlannedPath("night", "2026-12-22"), dataplatform.RunAnswer{Outcome: dataplatform.OutcomeDone, Said: "stored"})
+	platform.answers(dataplatform.ReadPlanPath("morning", "2026-12-23"), http.StatusBadGateway)
 	platform.answers(dataplatform.LookAtCalendarPath("playoffs"), dataplatform.LookAnswer{Did: "nothing yet"})
 	platform.answers(dataplatform.KeepNightPricesPath(), dataplatform.NightPricesKept{Kept: 4})
 	platform.answers(dataplatform.ReadTimersPath(), dataplatform.Timers{Timers: []dataplatform.Timer{}})
@@ -154,8 +153,8 @@ func TestAStepThatIsAJobsRunIsMeasured(t *testing.T) {
 	others.answers(metrics.ReadTimersPath(), metricsTimers())
 	others.answers(backend.StoreAskPath("7"), backend.AskAnswer{Outcome: backend.AskOutcomeStored})
 
-	_, _ = services.DataPlatform.LookAtNight(ctx, "2026-12-22", look)
-	_, _ = services.DataPlatform.LookAtMorning(ctx, "2026-12-23", look)
+	_, _ = services.DataPlatform.RunPlanned(ctx, "night", "2026-12-22", dataplatform.RunPipeline{Pipeline: "team_stats"})
+	_, _ = services.DataPlatform.ReadPlan(ctx, "morning", "2026-12-23")
 	_, _ = services.DataPlatform.LookAtCalendar(ctx, "playoffs", look)
 	_, _ = services.DataPlatform.KeepNightPrices(ctx)
 	_, _ = services.DataPlatform.ReadTimers(ctx)
@@ -278,14 +277,14 @@ func TestAnAnswerThatCantBeReadIsAFailedRun(t *testing.T) {
 	defer srv.Close()
 	services := Connect(Config{BackendURL: srv.URL, Token: "tok", DataPlatformURL: srv.URL, FeaturesURL: srv.URL, FeaturesToken: "tok"}, zerolog.Nop())
 	runs := measuredRuns(t)
-	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), nil) // {"data": null}
-	platform.answers(dataplatform.LookAtMorningPath("2026-12-23"), bare("<html>"))
+	platform.answers(dataplatform.ReadPlanPath("backfill", "2026-12-22"), nil) // {"data": null}
+	platform.answers(dataplatform.ReadPlanPath("morning", "2026-12-23"), bare("<html>"))
 	platform.answers("/v1/rerun", cutOff(`{"new_prices":`))
 
-	if _, err := services.DataPlatform.LookAtNight(t.Context(), "2026-12-22", dataplatform.Look{}); err == nil || restate.IsTerminalError(err) {
+	if _, err := services.DataPlatform.ReadPlan(t.Context(), "backfill", "2026-12-22"); err == nil || restate.IsTerminalError(err) {
 		t.Fatalf("no data = %v", err)
 	}
-	if _, err := services.DataPlatform.LookAtMorning(t.Context(), "2026-12-23", dataplatform.Look{}); err == nil || restate.IsTerminalError(err) {
+	if _, err := services.DataPlatform.ReadPlan(t.Context(), "morning", "2026-12-23"); err == nil || restate.IsTerminalError(err) {
 		t.Fatalf("not json = %v", err)
 	}
 	if _, err := services.Features.Rerun(t.Context()); err == nil || restate.IsTerminalError(err) {
@@ -304,13 +303,13 @@ func TestASourceThatWasReadIsTheLastRead(t *testing.T) {
 	srv := httptest.NewServer(platform)
 	defer srv.Close()
 	cfg := Config{BackendURL: srv.URL, Token: "tok", DataPlatformURL: srv.URL, FeaturesURL: srv.URL, FeaturesToken: "tok"}
-	platform.answers(dataplatform.LookAtNightPath("2026-12-22"), dataplatform.LookAnswer{Did: "stored the game logs"})
+	platform.answers(dataplatform.LookAtCalendarPath("playoffs"), dataplatform.LookAnswer{Did: "nothing yet"})
 	news, availability := dataplatform.LookAtSourcePath(ingress.SourceNews), dataplatform.LookAtSourcePath(ingress.SourceAvailability)
 	platform.answers(news, http.StatusBadGateway)
 	platform.answers(availability, dataplatform.LookAnswer{Did: "nothing due"})
 
 	services := Connect(cfg, zerolog.Nop())
-	_, _ = services.DataPlatform.LookAtNight(t.Context(), "2026-12-22", dataplatform.Look{})
+	_, _ = services.DataPlatform.LookAtCalendar(t.Context(), "playoffs", dataplatform.Look{})
 	_, _ = services.DataPlatform.LookAtSource(t.Context(), ingress.SourceNews, dataplatform.Look{})
 	if at := services.LastRead(); !at.IsZero() {
 		t.Fatalf("LastRead = %s, want never", at)
