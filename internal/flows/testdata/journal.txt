@@ -141,32 +141,17 @@ League.Open
   if
     timer.hold(now)
 
-Night.Fire
-  timer.took()
-  restate.Get(memoryKey)
-  restate.Get(linesKey)
-  looker.look(dataplatform.Look{Night: memory})
-  timer.next(answer.DueAt, unanswered)
-  if
-    restate.Set(memoryKey, *memory)
-  if
-    restate.Clear(closedKey)
-  if
-    restate.Set(linesKey, *lines)
-  restate.Set(closedKey, true)
-
 Night.State
   checkCommand(n.DataPlatform.Token, dataplatform.NightObject, dataplatform.NightStateCommand)
-  restate.Get(memoryKey)
+  restate.Get(finalKey)
   restate.Get(linesKey)
-  restate.Run(restate.WithName("now"))
+  clock()
   if
     restate.Set(linesKey, *said.LinesAt)
     poke("a final box score of " + restate.Key(ctx))
   if
-    restate.Set(memoryKey, memory)
-    restate.Clear(stoppedKey)
-    timer.arm(&now)
+    restate.Set(finalKey, true)
+    sendTime(PlanObject, nightPlan + "/" + restate.Key(ctx), now)
 
 Pickup.Cancel
   checkCommand(p.Backend.Token, backend.PickupObject, backend.PickupCancelCommand)
@@ -231,6 +216,12 @@ Plan.Fire
   if
     timer.next(nil, err)
   restate.Run(restate.WithName("report"))
+
+Plan.Start
+  checkCommand(p.DataPlatform.Token, PlanObject, dataplatform.PlanStartCommand)
+  restate.Clear(closedKey)
+  restate.Clear(pipelinesKey)
+  timer.now()
 
 Plan.Time
   restate.Get(closedKey)
@@ -444,11 +435,10 @@ toTheEndAndTimed
   FactsService, takeHandler: Facts.Take
   LateScratchObject, changedHandler: LateScratch.Changed
   LateScratchObject, fireHandler: LateScratch.Fire
-  MorningObject, fireHandler: looker.fire
-  MorningObject, timeHandler: timer.Time
   NewsReaderObject, fireHandler: looker.fire
   NewsReaderObject, timeHandler: timer.Time
   PipelineObject, runHandler: Pipeline.Run
+  PlanObject, dataplatform.PlanStartCommand: Plan.Start
   PlanObject, fireHandler: Plan.Fire
   PlanObject, timeHandler: Plan.Time
   QueueObject, runHandler: Queue.Run
@@ -492,8 +482,6 @@ toTheEndAndTimed
   dataplatform.EngineObject, dataplatform.EnginePokeCommand: Engine.Poke
   dataplatform.EngineObject, fireHandler: Engine.Fire
   dataplatform.NightObject, dataplatform.NightStateCommand: Night.State
-  dataplatform.NightObject, fireHandler: Night.Fire
-  dataplatform.NightObject, timeHandler: timer.Time
   dataplatform.SourceObject, dataplatform.SourceTickCommand: Source.Tick
   dataplatform.SourceObject, fireHandler: looker.fire
   dataplatform.SourceObject, timeHandler: timer.Time
@@ -501,7 +489,6 @@ toTheEndAndTimed
 (the constants named above)
   FactsService = "Facts"
   LateScratchObject = "LateScratch"
-  MorningObject = "Morning"
   NewsReaderObject = "NewsReader"
   PipelineObject = "Pipeline"
   PlanObject = "Plan"
@@ -544,10 +531,12 @@ toTheEndAndTimed
   dataplatform.EnginePokeCommand = "poke"
   dataplatform.NightObject = "Night"
   dataplatform.NightStateCommand = "state"
+  dataplatform.PlanStartCommand = "start"
   dataplatform.SourceObject = "Source"
   dataplatform.SourceTickCommand = "tick"
   dropHandler = "drop"
   dueKey = "due_at"
+  finalKey = "final"
   fireHandler = "fire"
   hearHandler = "hear"
   heardKey = "heard"
@@ -556,9 +545,9 @@ toTheEndAndTimed
   lastKey = "last"
   linesKey = "lines_at"
   markKey = "mark"
-  memoryKey = "memory"
   missedKey = "missed"
   movedKey = "moved_at"
+  nightPlan = "night"
   openKey = "open_until"
   passesKey = "passes"
   pickupsJob = "scheduled-pickups"

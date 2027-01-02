@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,8 +102,7 @@ func TestEndToEnd(t *testing.T) {
 		Bind(Account{Backend: steps}.Definition()).
 		Bind(Checkin{Backend: steps}.Definition()).
 		Bind(Timers{Backend: steps, DataPlatform: looks, Metrics: measured, Retry: retry, Again: 2 * time.Second, Leagues: true}.Definition()).
-		Bind(Night{DataPlatform: looks, Retry: retry}.Definition()).
-		Bind(Morning{DataPlatform: looks, Retry: retry}.Definition()).
+		Bind(Night{DataPlatform: looks}.Definition()).
 		Bind(Calendar{DataPlatform: looks, Backend: steps, Metrics: measured, Retry: retry}.Definition()).
 		Bind(Engine{Features: features, DataPlatform: looks, Retry: retry}.Definition()).
 		Bind(Source{DataPlatform: looks, Retry: retry}.Definition()).
@@ -135,7 +135,7 @@ func TestEndToEnd(t *testing.T) {
 			"Ask":         func(t *testing.T) { askEndToEnd(t, fake) },
 			"Checkin":     func(t *testing.T) { checkinEndToEnd(t, fake) },
 			"Timers":      func(t *testing.T) { timersEndToEnd(t, fake) },
-			"game nights": func(t *testing.T) { gameNightsEndToEnd(t, platform, engine) },
+			"game nights": func(t *testing.T) { gameNightsEndToEnd(t, platform, engine, plans) },
 			"Source":      func(t *testing.T) { sourceEndToEnd(t, platform) },
 			"LateScratch": func(t *testing.T) { lateScratchEndToEnd(t, platform, fake) },
 			"Facts, Team": func(t *testing.T) { teamEndToEnd(t, platform, fake) },
@@ -381,7 +381,6 @@ func pickupEndToEnd(t *testing.T, fake *fakeBackend) {
 		id := newID()
 		for object, handlers := range map[string][]string{backend.PickupObject: {fireHandler, timeHandler, dropHandler},
 			backend.LaneObject: {fireHandler, timeHandler}, backend.AskObject: {fireHandler, timeHandler}, TimersObject: {fireHandler},
-			dataplatform.NightObject: {fireHandler, timeHandler}, MorningObject: {fireHandler, timeHandler},
 			PlanObject: {fireHandler, timeHandler}, PipelineObject: {runHandler}, QueueObject: {runHandler},
 			backend.CalendarObject: {fireHandler, timeHandler}, dataplatform.EngineObject: {fireHandler},
 			dataplatform.SourceObject: {fireHandler, timeHandler}, NewsReaderObject: {fireHandler, timeHandler},
@@ -450,7 +449,7 @@ func send(t *testing.T, id, handler string, raw []byte, key, signature string) (
 
 func sendTo(t *testing.T, object, id, handler string, raw []byte, key, signature string) (int, []byte) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodPost, ingressAt+"/"+object+"/"+id+"/"+handler, bytes.NewReader(raw))
+	req, _ := http.NewRequest(http.MethodPost, ingressAt+"/"+object+"/"+url.PathEscape(id)+"/"+handler, bytes.NewReader(raw))
 	if len(raw) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}

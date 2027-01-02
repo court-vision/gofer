@@ -428,11 +428,10 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `Lane` ([`lane.go`](internal/flows/lane.go)) | a team's id | `take` (store a lane), `update` (pause, resume, stop, where its owner hears of it). `start` and `change` are the same from before them, and go once nothing sends them | the team's due decisions, all together; a switch is a pickup, whose own object is sent its time |
 | `Ask` ([`ask.go`](internal/flows/ask.go)) | a team's id | `take` (store an ask), `call_off`, `look` (a check-in on the team ended: the asks waiting for it can go). `schedule` and `cancel` are the first two from before them, and go once nothing sends them | starts the team's asks that are due |
 | `Checkin` ([`checkin.go`](internal/flows/checkin.go)) | one of Dime's check-ins (its id) | `run`: the whole check-in, in one step that is asked again when it breaks off | none |
-| `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
-| `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
-| `Plan` ([`plan.go`](internal/flows/plan.go)) | a kind of plan and its date (`night/2026-12-28`, `morning/2026-12-29`) | none: the flows send it its time | reads what there is to run, and has each pipeline run once those before it are done, until all are or the plan closes |
+| `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | none: every game final gives the night's `Plan` its time |
+| `Plan` ([`plan.go`](internal/flows/plan.go)) | a kind of plan and its date (`night/2026-12-28`, `morning/2026-12-29`, `backfill/2026-12-20`) | `start`, from the data platform: run it from the beginning now, also once it has closed. Otherwise the flows send it its time | reads what there is to run, and has each pipeline run once those before it are done, until all are or the plan closes |
 | `Pipeline` ([`plan.go`](internal/flows/plan.go)) | a plan's key and a pipeline (`night/2026-12-28/team_stats`) | none: its plan calls `run` | none: `run` has it run, waits and has it run again, for as long as the plan is open |
-| `Queue` ([`plan.go`](internal/flows/plan.go)) | a kind of plan (`night`, `morning`) | none: a `Pipeline` calls `run` | none: `run` is one run of one pipeline, one at a time |
+| `Queue` ([`plan.go`](internal/flows/plan.go)) | a kind of plan (`night`, `morning`, `backfill`) | none: a `Pipeline` calls `run` | none: `run` is one run of one pipeline, one at a time |
 | `Calendar` ([`calendar.go`](internal/flows/calendar.go)) | a job: `day-turn`, `data-quality`, `preseason-market`, `playoffs`, `question-retention`, and the metrics proxy's `metrics-morning` (its email with the warnings nobody has heard of), `metrics-clean-up` (old points go) and `metrics-silence` (something may no longer run) | `look`: the job runs now | runs the job, and times the next; once `day-turn` is through, every `Timers` list is read |
 | `Engine` ([`engine.go`](internal/flows/engine.go)) | `nba` | `poke` (unsigned), from the flows, and from the data platform when something is changed by hand | the pricing engine prices again, and the night's new prices are kept |
 | `Source` ([`source.go`](internal/flows/source.go)) | an outside source: `availability`, `news`, `profiles`, `schedule` | `tick`, from the clock: its beat | reads the source, and passes on everything stored since the last answer |
@@ -475,7 +474,7 @@ for, so the flow's step then finds it done, and has the same teams look again.
 calls `Timers/rows/restore`: the backend lists every pending pickup, active lane and waiting ask with its
 time (`/v1/internal/flows/timers`), and each object is sent its own, which it keeps unless it already holds
 one as soon. `Timers/game-nights/restore` does the same with the data platform's list (its route of the same
-path): every night, morning and calendar job that has a time; and `Timers/metrics/restore` with the metrics proxy's
+path): every night's and morning's plan and every calendar job that has a time; and `Timers/metrics/restore` with the metrics proxy's
 (`/v1/timers`), its jobs. All are read again each day once the day has turned,
 by the calendar's `day-turn`, so a row stored outside the flows, moved by hand, whose word was lost, or lost with
 Restate's storage is timed again within a day. Calling `Timers` / `rows` (or `game-nights`, `metrics`) / `restore` in Restate's UI does it at once.
@@ -517,8 +516,8 @@ Who can do what on the private network. Restate has no authentication of its own
 its admin API (by design: its docs leave that to the network), and Railway's private network reaches
 every service in the project. So the checks are ours:
 
-- A command (a team's `take`, a lane's `start`, a night's `state`, a source's `tick`) runs only when the backend or the
-  clock signed it: the `x-cv-command` header is `v1=` and the HMAC-SHA256, under the pipeline token, of
+- A command (a team's `take`, a night's `state`, a source's `tick`, a plan's `start`) runs only when the backend, the
+  data platform or the clock signed it: the `x-cv-command` header is `v1=` and the HMAC-SHA256, under the pipeline token, of
   `{Object}/{key}/{handler}`, a newline and the body as sent (`internal/ingress`). Anything else is
   a terminal 401 before any step, so a service without the token can't reach the step routes through flows.
   What the flows send each other (`fire`, `time`, `drop`, `changed`, `hear`, `take`) is private to Restate. `Timers`' `restore` and
@@ -535,7 +534,7 @@ every service in the project. So the checks are ours:
 An operator who cancels a running `fire` in Restate's UI stops that object's only timer: it
 shows `stopped: true` and no `due_at`, and the rows stay as they are in the backend. A cancel or any other
 command from the desk still works on it. Its timer comes back when `Timers/rows/restore` is called
-(`Timers/game-nights/restore` for a night, a morning, a job of the calendar or a league, `Timers/metrics/restore`
+(`Timers/game-nights/restore` for a job of the calendar, a league, or a plan that was stopped before its pipelines ran, `Timers/metrics/restore`
 for the metrics proxy's jobs), which the next deploy of this service does by itself, and so does the next turn of the day (`Calendar/day-turn`), so to call a pickup off, cancel it on the desk.
 
 Deploys: an invocation can outlive a deploy (a pickup's write is tried until it is answered), and Restate retries it
@@ -581,34 +580,33 @@ it also runs the objects end to end against a fake backend, data platform and en
 ### The game nights
 
 ```
- live-stats answer (data.night) ──► clock ── state ──► Night/{date} ── a look at a time ──► data platform
-                                                        │      │        POST /v1/internal/flows/nights/{date}/look
-                   a final box score is in the game log │      │ the game logs are stored
-                                                        ▼      ▼
-    the sources' looks, and what is ─── poke ──► Engine/nba   Morning/{next day} ── a look at a time ──► .../mornings/{day}/look
-    changed by hand (data platform)                 │  ▲            ▲
-                                                    │  └── poke ────┴── time ── Calendar/day-turn, 3 AM ET
+ live-stats answer (data.night) ──► clock ── state ──► Night/{date} ── every game is final: a time ──► Plan/night/{date}
+                                                        │                                                 │ (Plans, below)
+                                                        │ a final box score is in the game log            │ the game logs are stored
+                                                        ▼                                                 ▼
+    the sources' looks, and what is ─── poke ──►  Engine/nba  ◄───────────────── poke ─────────────────────
+    changed by hand (data platform)                 │  ▲
+                                                    │  └── poke ── Calendar/day-turn, 3 AM ET ── a time ──► Plan/morning/{date}
                                                     ▼
                                features /v1/rerun, then the data platform's /v1/internal/night-prices
 ```
 
-A **look** is one call that does one thing (runs one post-game pipeline, or one step of the morning). Its answer
-says what it did, when the object looks next (now, while there is more; nothing, once it is done), whether what
-the pricing engine reads has moved, and the times it sets for other objects. The data platform decides all of
-that from its own tables. The object keeps the time, and for a night the data platform's notes on it (`memory`:
-final, game logs stored, the batch that is running). A pipeline that failed is an answer like any other, with the
-time it is tried again; a call that fails is the usual miss, 30 seconds out and doubling.
+A **look**, as the calendar's jobs and the sources have, is one call that does one thing. Its answer says what it did,
+when the object looks next (nothing, once it is done), whether what the pricing engine reads has moved, and the times it
+sets for other objects. The data platform decides all of that from its own tables, and the object keeps the time. A call
+that fails is the usual miss, 30 seconds out and doubling.
 
 - **The night's state** goes from the clock to `Night/{date}/state` whenever it reads differently from the last
   one Restate took: signed, and off the live-stats job's path. One that didn't get through is kept
-  and sent again until it does. It is a state, not a change: a clock that starts anew sends it once more and nothing happens, also
-  once the night is closed, since a closed night keeps `memory`, `lines_at` and `closed`.
+  and sent again until it does. It is a state, not a change: a clock that starts anew sends it once more and nothing happens,
+  since a night keeps what it was told (`final`, `lines_at`). It runs nothing itself: its last final gives the night's plan
+  its time.
 - **Pokes of the engine** that come within about two seconds are one run, and one that comes during a run sets
   another. A run the engine doesn't answer is timed again. When it published new prices, the same run has the data
   platform keep the night's: three tries, after which the failure is logged and the rerun stands, and never before
   `rest_until`, which that answer sets and the object keeps.
 - **Every run is measured** (`job.run`) under the job's name, as the
-  clock's are: `post-game` (Night, and each call for a night's plan), `daily-rankings` (Morning, and each for a
+  clock's are: `post-game` (each call for a night's plan or a backfill), `daily-rankings` (each for a
   morning's), a calendar job's own name, `engine-rerun`,
   `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks`, `settings`, `team-looks`, `came-in` (Facts) and
   `dime-checkins` (each check-in's run). Each call is a run, so one night is several of `post-game`. The last two are the
@@ -619,14 +617,10 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
   hands it over. The run takes a minute or so, 6 at most. When the backend stops in the middle of it, it is asked again
   for up to 20 minutes, and the backend runs it a second time, told what the first had done. When this service stops,
   the backend goes on, and the call that comes again waits for its end.
-- **A look may be long**: 10 minutes for a night or a calendar job, 17 for a morning, whose last step is the
-  analyst's run. One cut off by a deploy of this service is asked for again by the new build, and the data
-  platform answers that it is running and when to look back.
+- **A call may be long**: 10 minutes for a calendar job, 30 for a pipeline of a plan. One cut off by a deploy of this
+  service is asked for again by the new build, and the data platform answers that it is running.
 
 ### Plans: a night's and a morning's pipelines
-
-What takes the place of `Night`'s and `Morning`'s looks. Nothing starts a plan yet: the data platform's switch does, by
-naming `Plan` in the times it sets (Backboard row `pipeline-run-decisions`).
 
 ```
  a time ──► Plan/night/2026-12-28 ── read ──► data platform  POST .../plans/night/2026-12-28/read   (what each needs)
@@ -636,6 +630,13 @@ naming `Plan` in the times it sets (Backboard row `pipeline-run-decisions`).
                  ▲                                                                    │
                  └── done · not_ready (until 2:15) · failed · busy ◄──────────────────┘
 ```
+
+A night's plan gets its time from its last final box score, and in case that never comes an hour after its games should
+have ended. A morning's gets it as the fantasy day turns. The data platform lists both, so they are read back like every
+other time. A **backfill** is a past night run again because somebody asked (the Data page's Night button): a plan of its
+own, `backfill/2026-12-20`, which the data platform starts with a signed `start`. It may be started as often as it is
+wanted, and one that comes while it is under way runs it once more after that (several that wait together get one run
+between them).
 
 The data platform says what each pipeline needs and how a run went, in one of four words. The rest is here, and no
 pipeline is named here: the order, the waiting, how long after a failure one is run again, when that stops.
@@ -649,10 +650,11 @@ pipeline is named here: the order, the waiting, how long after a failure one is 
   one never got done isn't run, unless it says from when it goes ahead without. A plan that is read late runs each once. Nothing is
   run a second time after the closing time, also when its turn in the `Queue` comes later or this service was down until then.
 - **What to look at**: the object's state `pipelines` in Restate's UI has what each came to, or when it is run next. The
-  metric `plan.closed` alerts when a plan closed without one of them: a night at once, a morning in the daily email.
-- **To stop one**, cancel its invocation: a `Plan`'s takes its pipelines with it, and it stays stopped, whatever times are
-  sent to it later. It reports nothing, so what it hadn't run is yours to run from the Data page. A `Pipeline`'s counts as a
-  failure of that one.
+  metric `plan.closed` alerts when a plan closed without one of them: a night at once, a morning or a backfill in the daily email.
+- **To stop one**, cancel its invocation once its pipelines run: a `Plan`'s takes them with it, and it stays stopped, whatever
+  times are sent to it later. It reports nothing, so what it hadn't run is yours to run from the Data page. One cancelled before
+  that, while it waits for its time or is read, is started by the next time it is sent. A `Pipeline`'s counts as a failure of
+  that one.
 
 ### The outside sources
 
@@ -665,7 +667,7 @@ pipeline is named here: the order, the waiting, how long after a failure one is 
                              ├── verdicts, news, the schedule moved ──► Facts ── whose? ─────► backend .../flows/facts
                              │                                            └──► Team/{id} ────► backend .../teams/{id}/look
                              ├── news to read ──────────────► NewsReader/nba ── its claims ──► Source/availability looks
-                             └── the schedule moved ────────► Morning, Night (their times)
+                             └── the schedule moved ────────► Plan (the nights' times)
 
  the desk ── settings ──► backend ── take ──► Account/{user} ──► backend .../accounts/{user}/write, then Team
 ```

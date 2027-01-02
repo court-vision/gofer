@@ -26,20 +26,10 @@ func NewDataPlatform(baseURL, token string, reports *reporter.Reporter) *DataPla
 	return &DataPlatform{newClient(baseURL, token, reports)}
 }
 
-// LookAtNight runs the next post-game pipeline that is due, or says when one is.
-func (d *DataPlatform) LookAtNight(ctx context.Context, night string, look dataplatform.Look) (dataplatform.LookAnswer, error) {
-	return post[dataplatform.LookAnswer](ctx, d.as("post-game"), nightTimeout, dataplatform.LookAtNightPath(night), look)
-}
-
-// LookAtMorning runs the next step of the day's rankings.
-func (d *DataPlatform) LookAtMorning(ctx context.Context, day string, look dataplatform.Look) (dataplatform.LookAnswer, error) {
-	return post[dataplatform.LookAnswer](ctx, d.as("daily-rankings"), morningTimeout, dataplatform.LookAtMorningPath(day), look)
-}
-
 // planJobs is the job each plan's runs are reported as.
-var planJobs = map[string]string{"night": "post-game", "morning": "daily-rankings"}
+var planJobs = map[string]string{nightPlan: "post-game", backfillPlan: "post-game", morningPlan: "daily-rankings"}
 
-// ReadPlan reads what a night or a morning has to run, or when that can be read.
+// ReadPlan reads what a night, a morning or a backfill has to run, or when that can be read.
 func (d *DataPlatform) ReadPlan(ctx context.Context, plan, day string) (dataplatform.PlanAnswer, error) {
 	return post[dataplatform.PlanAnswer](ctx, d.as(planJobs[plan]), readTimeout, dataplatform.ReadPlanPath(plan, day), struct{}{})
 }

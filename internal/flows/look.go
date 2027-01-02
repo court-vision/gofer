@@ -9,7 +9,7 @@ import (
 	restate "github.com/restatedev/sdk-go"
 )
 
-// looker is what Night, Morning, Calendar, Source, NewsReader and League share: an object whose
+// looker is what Calendar, Source, NewsReader and League share: an object whose
 // timer has the data platform look at what is due now, one thing a look. The answer
 // says when the object looks next (now, while there is more, so each thing done is a
 // step of its own) and what follows from it for the other objects (follow).
@@ -61,7 +61,7 @@ func (l looker) look(ctx restate.ObjectContext, ask dataplatform.Look) (dataplat
 }
 
 // fire is the whole of an object that keeps nothing between looks but its timer and
-// what the next look is told (a morning, a job of the calendar, a source, a league).
+// what the next look is told (a job of the calendar, a source, a league).
 func (l looker) fire(ctx restate.ObjectContext, _ restate.Void) (restate.Void, error) {
 	_, err := l.run(ctx)
 	return restate.Void{}, err
