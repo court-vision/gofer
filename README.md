@@ -635,7 +635,8 @@ A night's plan gets its time from its last final box score, and in case that nev
 have ended. A morning's gets it as the fantasy day turns. The data platform lists both, so they are read back like every
 other time. A **backfill** is a past night run again because somebody asked (the Data page's Night button): a plan of its
 own, `backfill/2026-12-20`, which the data platform starts with a signed `start`. It may be started as often as it is
-wanted, and one that comes while it is under way runs it once more after that.
+wanted, and one that comes while it is under way runs it once more after that (several that wait together get one run
+between them).
 
 The data platform says what each pipeline needs and how a run went, in one of four words. The rest is here, and no
 pipeline is named here: the order, the waiting, how long after a failure one is run again, when that stops.

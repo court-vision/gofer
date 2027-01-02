@@ -110,6 +110,7 @@ func (p Plan) Definition() restate.ServiceDefinition {
 
 // Start runs the plan from the beginning now, also one that has closed. It has to be signed: a plan is an hour of
 // calls to the NBA and ESPN. One that comes while the plan is under way waits for it here, and runs it once more.
+// Several that wait together get one run between them: it begins after the last of them was asked for.
 func (p Plan) Start(ctx restate.ObjectContext, said dataplatform.StartPlan) (dataplatform.Taken, error) {
 	if err := checkCommand(ctx, p.DataPlatform.Token, PlanObject, dataplatform.PlanStartCommand); err != nil {
 		return dataplatform.Taken{}, err

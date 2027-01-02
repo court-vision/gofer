@@ -368,6 +368,7 @@ func plansEndToEnd(t *testing.T, platform *fakePlans, fake *fakeBackend, restart
 		start()
 		waitUntil(t, "a run under way", func() bool { return len(platform.of(night)) == 1 })
 		start() // waits for the one that is going
+		start() // and this one with it: one run answers both
 		answer()
 		waitUntil(t, "it run twice", func() bool { return len(platform.of(night)) == 4 })
 		waitUntil(t, "it closed", isClosed(night))
