@@ -425,8 +425,8 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 |---|---|---|---|
 | `Pickups` ([`pickups.go`](internal/flows/pickups.go)) | a team's id | `take` (store a pickup and have it timed), `cancel` (call one off), in the order the team asked. A stored one's time waits in the same line | none |
 | `Pickup` ([`pickup.go`](internal/flows/pickup.go)) | a pickup's id | none: a `Pickups` or a `Lane` sends it its time. `schedule` and `cancel` are from before `Pickups`, and go once nothing sends them | one attempt at the pickup |
-| `Lane` ([`lane.go`](internal/flows/lane.go)) | a team's id | `start`, `change` (pause, resume, stop, where its owner hears of it) | the team's due decisions, all together; a switch is a pickup, whose own object is sent its time |
-| `Ask` ([`ask.go`](internal/flows/ask.go)) | a team's id | `schedule`, `cancel`, `look` (a check-in on the team ended: the asks waiting for it can go) | starts the team's asks that are due |
+| `Lane` ([`lane.go`](internal/flows/lane.go)) | a team's id | `take` (store a lane), `update` (pause, resume, stop, where its owner hears of it). `start` and `change` are the same from before them, and go once nothing sends them | the team's due decisions, all together; a switch is a pickup, whose own object is sent its time |
+| `Ask` ([`ask.go`](internal/flows/ask.go)) | a team's id | `take` (store an ask), `call_off`, `look` (a check-in on the team ended: the asks waiting for it can go). `schedule` and `cancel` are the first two from before them, and go once nothing sends them | starts the team's asks that are due |
 | `Checkin` ([`checkin.go`](internal/flows/checkin.go)) | one of Dime's check-ins (its id) | `run`: the whole check-in, in one step that is asked again when it breaks off | none |
 | `Night` ([`night.go`](internal/flows/night.go)) | a game night's date | `state`, from the clock: every game final or not, and when box scores last went into the game log | one look at the night: runs the next post-game pipeline |
 | `Morning` ([`morning.go`](internal/flows/morning.go)) | a day's date | none: the flows send it its time | one look at the day's rankings: the projection and boards, then the scores, then the analyst |
@@ -444,33 +444,30 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time. `moved`: somebody here has made a move in it | asks ESPN whether the league has changed, and keeps our copy of it |
 | `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's), `metrics` (the metrics proxy's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
 
-One handler runs at a time per key. So a lane's change or an ask's cancel waits for a running attempt, and a team's pickups are
-stored and called off in the order they were asked for. Calling a pickup off doesn't wait for an attempt at it, which runs
+One handler runs at a time per key. So a team's pickups are stored and called off in the order they were asked for, its lanes
+and its asks too, and a lane's change or an ask's cancel also waits for a running attempt. A lane stopped, or an ask called
+off, before it was stored is stored first and then ended: its timer comes behind that command, also when it is due at once. Calling a pickup off doesn't wait for an attempt at it, which runs
 under the pickup's own key: the backend then answers `in_progress`, and the attempt goes on. But one called off before it
 was stored is never made: its time goes to the pickup through the team's line too, behind that cancel. The steps are the backend's
 and the data platform's routes (`/v1/internal/flows/...`, pipeline token): every business outcome is a 200
-answer that says when the object is due next, so a step is tried again only when the call itself failed: until it is
-answered for a pickup's write or cancel, and twelve seconds for a lane's or an ask's (past its caller's
-wait the step would only answer `late`; the object then looks again soon, since it can't know whether the
-write got in). A timer's look is one call: one that fails (the backend down, or refusing the call) is
+answer that says when the object is due next, so a step is tried again only when the call itself failed: a
+command's until it is answered. A timer's look is one call: one that fails (the backend down, or refusing the call) is
 timed again for later, 30 seconds out and doubling to five minutes, for as long as it keeps failing, so the
 object is free for a command the moment a call ends and never loses its timer; the first attempt the
 backend answers settles a pickup past its deadline. The object's state shows `missed` (failed looks in a
 row) and `due_at` meanwhile, and each miss logs an error.
 
-**A pickup is scheduled once Restate has its command.** From then on it will be stored and made, whatever goes down in
-between, so the backend says yes to the person then, and waits two seconds more only to show a refusal while they are
-still looking. `Pickups` therefore never gives up on a step, not even when the backend refuses the call: after a minute each
-further try is a run of `scheduled-pickups`, so James hears of it, and again once one gets there. What the write refuses (that player is scheduled
-already, a stream lane took the player to drop) the backend keeps as a failed pickup and tells its owner. A second client that
-asks for the same player sends the same idempotency key, so Restate itself says at once that it knows the command, also
-while the first isn't stored yet. It knows a key for five minutes after the command is done, and by then the row has changed
-the next one.
+**A pickup, a stream lane or an ask is there once Restate has its command.** From then on it will be stored and done, whatever
+goes down in between, and a change to one (a stop, a cancel) the same, so the backend says yes to the person then, and waits two seconds more only to show a refusal while they are
+still looking. A command's step is therefore never given up on, not even when the backend refuses the call (`toTheEnd` in
+[`command.go`](internal/flows/command.go)): after a minute each further try is a run of `scheduled-pickups`, `stream-lanes` or
+`dime-asks`, so James hears of it, and again once one gets there. Until then what the same team asked for next waits behind it. What
+the write refuses (that player is scheduled already, that spot is streamed already) the backend keeps, as a failed pickup or an
+ended lane, and the pickup's owner is told. A second client that asks for the same player, or for a lane on the same spot, sends
+the same idempotency key, so Restate itself says at once that it knows the command, also while the first isn't stored yet. It
+knows such a key for five minutes after the command is done, and by then the row has changed the next one.
 
-A lane's start or an ask isn't there yet: it is good until its caller stops waiting, and then the
-database says whether it got in. So the desk and the object always agree.
-
-Settings are the same the other way round: a save the flows don't answer with `saved` or `refused` in time (`late`,
+Settings aren't there yet: a save the flows don't answer with `saved` or `refused` in time (`late`,
 or nothing at all) is written by the backend itself.
 
 **What the timers are is written in the database.** Each time the service starts, once Restate lists it, it

@@ -1,10 +1,9 @@
 package flows
 
 import (
-	"errors"
+	"context"
 	"slices"
 	"strconv"
-	"time"
 
 	"github.com/court-vision/typestry/go/backend"
 	restate "github.com/restatedev/sdk-go"
@@ -15,10 +14,7 @@ import (
 // is stored first and then cancelled. Its time goes the same way (Stored), behind a
 // cancel that was in line by then, so one that is due the moment it is stored isn't made first.
 //
-// Restate's "accepted" is the backend's yes to the person. The backend waits a
-// moment longer for the answer, and then not any more, so each command is brought to
-// its end whatever happens (done): its one step is tried until the backend answers it.
-// A pickup stored too late to be made is stored all the same: its first attempt finds
+// Each command is brought to its end whatever happens (toTheEnd). A pickup stored too late to be made is stored all the same: its first attempt finds
 // it expired, and its owner is told. Its timer is its own object's (Pickup), as it is
 // for one that a stream lane scheduled.
 //
@@ -27,18 +23,6 @@ import (
 type Pickups struct {
 	Backend *Backend
 }
-
-const (
-	// pickupQuiet is how long a command may go without an answer of the backend's before each further
-	// try counts as a run of the job: past a deploy of the backend, which heals by itself.
-	pickupQuiet = time.Minute
-
-	// keyRetention is how long Restate knows a command's idempotency key once the command is done. A
-	// stored pickup changes the next key for its player, so this only has to outlast a client
-	// that looked just before. And a command that ended in an error (the two services' tokens
-	// differed) mustn't keep the player from being scheduled for a day, which is Restate's own rule.
-	keyRetention = 5 * time.Minute
-)
 
 // PickupsHandlers is every handler the object serves.
 var PickupsHandlers = append(slices.Clone(backend.PickupsCommands), storedHandler)
@@ -71,7 +55,7 @@ func (p Pickups) Take(ctx restate.ObjectContext, cmd backend.TakePickup) (backen
 		return backend.PickupAnswer{}, err
 	}
 	id := strconv.Itoa(int(cmd.PickupID))
-	answer, err := p.done(ctx, id, "write", func(rc restate.RunContext) (backend.PickupAnswer, error) {
+	answer, err := toTheEnd(ctx, p.Backend, pickupsJob, "write", func(rc context.Context) (backend.PickupAnswer, error) {
 		return p.Backend.WritePickup(rc, id, cmd.Pickup)
 	})
 	if err != nil {
@@ -101,7 +85,7 @@ func (p Pickups) Cancel(ctx restate.ObjectContext, cmd backend.CallOffPickup) (b
 		return backend.PickupAnswer{}, restate.ToTerminalError(err, restate.WithErrorCode(400))
 	}
 	id := strconv.Itoa(int(cmd.PickupID))
-	answer, err := p.done(ctx, id, "cancel", func(rc restate.RunContext) (backend.PickupAnswer, error) {
+	answer, err := toTheEnd(ctx, p.Backend, pickupsJob, "cancel", func(rc context.Context) (backend.PickupAnswer, error) {
 		return p.Backend.CancelPickup(rc, id, backend.CancelPickup{TeamID: backend.TeamID(team)})
 	})
 	if err != nil {
@@ -111,30 +95,4 @@ func (p Pickups) Cancel(ctx restate.ObjectContext, cmd backend.CallOffPickup) (b
 		restate.ObjectSend(ctx, backend.PickupObject, id, dropHandler).Send(restate.Void{})
 	}
 	return answer, nil
-}
-
-// done is the answer of a command's one step, which is tried until the backend gives one, also when it
-// refuses the call (its token changed in the middle of a deploy): its owner has been told that it
-// will happen. James hears of one that doesn't get there.
-func (p Pickups) done(ctx restate.ObjectContext, id, name string, step func(restate.RunContext) (backend.PickupAnswer, error),
-) (backend.PickupAnswer, error) {
-	start, err := restate.Run(ctx, func(restate.RunContext) (time.Time, error) { return time.Now(), nil }, restate.WithName("at"))
-	if err != nil {
-		return backend.PickupAnswer{}, err
-	}
-	answer, err := restate.Run(ctx, func(rc restate.RunContext) (backend.PickupAnswer, error) {
-		at := time.Now()
-		answer, err := step(rc)
-		p.Backend.PickupTried(start, at, err)
-		if err == nil {
-			return answer, nil
-		}
-		return answer, errors.New(err.Error()) // no terminal error, which a refusal is: that would end it
-	}, restate.WithInitialRetryInterval(200*time.Millisecond), restate.WithRetryIntervalFactor(2),
-		restate.WithMaxRetryInterval(time.Minute), restate.WithName(name))
-	if err != nil { // only an operator ends it
-		ctx.Log().Error("a pickup's command was stopped before it was done", "team", restate.Key(ctx), "pickup", id, "step", name,
-			"error", err.Error())
-	}
-	return answer, err
 }
