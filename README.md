@@ -444,7 +444,9 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time. `moved`: somebody here has made a move in it | asks ESPN whether the league has changed, and keeps our copy of it |
 | `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's), `metrics` (the metrics proxy's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
 
-One handler runs at a time per key, so a cancel waits for a running attempt. The steps are the backend's
+One handler runs at a time per key. So a lane's change or an ask's cancel waits for a running attempt, and a team's pickups are
+stored and called off in the order they were asked for. Calling a pickup off doesn't wait for an attempt at it, which runs
+under the pickup's own key: the backend then answers `in_progress`, and the attempt goes on. The steps are the backend's
 and the data platform's routes (`/v1/internal/flows/...`, pipeline token): every business outcome is a 200
 answer that says when the object is due next, so a step is tried again only when the call itself failed: until it is
 answered for a pickup's write or cancel, and twelve seconds for a lane's or an ask's (past its caller's
