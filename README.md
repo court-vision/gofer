@@ -440,7 +440,7 @@ the desk ── POST /teams/{id}/pickups ──► backend (checks it, takes an 
 | `LateScratch` ([`late_scratch.go`](internal/flows/late_scratch.go)) | a night and a player (`2026-12-25-1641705`) | none: a source's look tells it of the change | the swap it calls for, on every team that wants one |
 | `Facts` ([`facts.go`](internal/flows/facts.go)) | none: it keeps nothing | none: a look tells it what came in (`take`) | none: it asks the backend whose teams that is about, and tells each |
 | `Team` ([`team.go`](internal/flows/team.go)) | the id of a team somebody saved | `look` (it was added, or its check-in ended) | the backend does what is due on it (its daily actions, its lineup before the first tip, one of Dime's check-ins) and records what came in about its players |
-| `Account` ([`account.go`](internal/flows/account.go)) | a user's id | `save`: settings, stored in one step, after which what they decide looks again | none |
+| `Account` ([`account.go`](internal/flows/account.go)) | a user's id | `take`: settings, stored in one step, after which what they decide looks again. `save` is the same as it was before `take`, and goes | none |
 | `League` ([`league.go`](internal/flows/league.go)) | the id of a fantasy league that somebody here has a team in | `open`: somebody has it open, until a time. `moved`: somebody here has made a move in it | asks ESPN whether the league has changed, and keeps our copy of it |
 | `Timers` ([`timers.go`](internal/flows/timers.go)) | `rows` (the backend's), `game-nights` (the data platform's), `metrics` (the metrics proxy's) | none: `restore` is called by this service when it starts, or by hand | reads every timer the rows call for and sends each object its time |
 
@@ -457,18 +457,19 @@ object is free for a command the moment a call ends and never loses its timer; t
 backend answers settles a pickup past its deadline. The object's state shows `missed` (failed looks in a
 row) and `due_at` meanwhile, and each miss logs an error.
 
-**A pickup, a stream lane or an ask is there once Restate has its command.** From then on it will be stored and done, whatever
-goes down in between, and a change to one (a stop, a cancel) the same, so the backend says yes to the person then, and waits two seconds more only to show a refusal while they are
-still looking. A command's step is therefore never given up on, not even when the backend refuses the call (`toTheEnd` in
-[`command.go`](internal/flows/command.go)): after a minute each further try is a run of `scheduled-pickups`, `stream-lanes` or
-`dime-asks`, so James hears of it, and again once one gets there. Until then what the same team asked for next waits behind it. What
+**A pickup, a stream lane, an ask or a save of settings is there once Restate has its command.** From then on it will be stored and
+done, whatever goes down in between, and a change to one (a stop, a cancel) the same, so the backend says yes to the person then, and
+waits two seconds more only to show a refusal while they are still looking. A command's step is therefore never given up on, not even when the backend refuses the call (`toTheEnd` in
+[`command.go`](internal/flows/command.go)): after a minute each further try is a run of `scheduled-pickups`, `stream-lanes`,
+`dime-asks` or `settings`, so James hears of it, and again once one gets there. Until then what the same team (for settings, the same user) asked for next waits behind it. What
 the write refuses (that player is scheduled already, that spot is streamed already) the backend keeps, as a failed pickup or an
 ended lane, and the pickup's owner is told. A second client that asks for the same player, or for a lane on the same spot, sends
 the same idempotency key, so Restate itself says at once that it knows the command, also while the first isn't stored yet. It
 knows such a key for five minutes after the command is done, and by then the row has changed the next one.
 
-Settings aren't there yet: a save the flows don't answer with `saved` or `refused` in time (`late`,
-or nothing at all) is written by the backend itself.
+Settings have one thing of their own: a desk works out the next save from what is stored, so a save has to be in force when the
+backend answers. With no answer after the two seconds it runs the step itself. Each save is stored once, under the time it was asked
+for, so the flow's step then finds it done, and has the same teams look again.
 
 **What the timers are is written in the database.** Each time the service starts, once Restate lists it, it
 calls `Timers/rows/restore`: the backend lists every pending pickup, active lane and waiting ask with its
@@ -609,7 +610,7 @@ time it is tried again; a call that fails is the usual miss, 30 seconds out and 
 - **Every run is measured** (`job.run`) under the job's name, as the
   clock's are: `post-game` (Night, and each call for a night's plan), `daily-rankings` (Morning, and each for a
   morning's), a calendar job's own name, `engine-rerun`,
-  `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks`, `team-looks`, `came-in` (Facts) and
+  `night-prices`, and for the teams `scheduled-pickups`, `stream-lanes`, `dime-asks`, `settings`, `team-looks`, `came-in` (Facts) and
   `dime-checkins` (each check-in's run). Each call is a run, so one night is several of `post-game`. The last two are the
   exception: one run, with how it ended, however often the backend was asked. A run that is ok means that the look was
   answered; a pipeline that failed inside it
@@ -666,7 +667,7 @@ pipeline is named here: the order, the waiting, how long after a failure one is 
                              ├── news to read ──────────────► NewsReader/nba ── its claims ──► Source/availability looks
                              └── the schedule moved ────────► Morning, Night (their times)
 
- the desk ── settings ──► backend ── save ──► Account/{user} ──► backend .../accounts/{user}/save, then Team
+ the desk ── settings ──► backend ── take ──► Account/{user} ──► backend .../accounts/{user}/write, then Team
 ```
 
 A source can't tell us when it changes, so the clock has a beat for each, and that is all it does about them. The
@@ -689,7 +690,8 @@ data platform's own words, the object keeps it unread, and only an answer moves 
   team that is slow or fails holds up no other. Every team's time is in the backend's list (`Timers/rows`), read at startup
   and as each day turns. (`Calendar/pre-game` was one job for every team, in the data platform. A timer it still holds runs
   out there.)
-- **A save** (`Account`) is tried until its caller stops waiting. Then each object whose time the settings decide hears it.
+- **A save** (`Account`) is a command like the others, tried until it is stored. Then each object whose time the settings decide
+  hears it.
 - **Measured** as the jobs they were: `availability`, `news`, `player-profiles`, `schedule-sync`, `news-claims`,
   `late-scratch`, `came-in`, and `team-looks` (a look at a team).
 

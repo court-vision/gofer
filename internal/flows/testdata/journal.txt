@@ -1,6 +1,14 @@
 Account.Save
   checkCommand(a.Backend.Token, backend.AccountObject, backend.AccountSaveCommand)
   restate.Run(restate.WithName("save"))
+  Account.saved(cmd.Kind, answer)
+
+Account.Take
+  checkCommand(a.Backend.Token, backend.AccountObject, backend.AccountTakeCommand)
+  toTheEnd(a.Backend, settingsJob, "write")
+  Account.saved(cmd.Kind, answer)
+
+Account.saved
   for
     giveTime(string(due.Object), due.Key, due.DueAt)
 
@@ -447,6 +455,7 @@ toTheEndAndTimed
   TimersObject, fireHandler: Timers.Fire
   TimersObject, restoreHandler: Timers.Restore
   backend.AccountObject, backend.AccountSaveCommand: Account.Save
+  backend.AccountObject, backend.AccountTakeCommand: Account.Take
   backend.AskObject, backend.AskCallOffCommand: Ask.CallOff
   backend.AskObject, backend.AskCancelCommand: Ask.Cancel
   backend.AskObject, backend.AskLookCommand: Ask.Look
@@ -501,6 +510,7 @@ toTheEndAndTimed
   asksJob = "dime-asks"
   backend.AccountObject = "Account"
   backend.AccountSaveCommand = "save"
+  backend.AccountTakeCommand = "take"
   backend.AskCallOffCommand = "call_off"
   backend.AskCancelCommand = "cancel"
   backend.AskLookCommand = "look"
@@ -556,6 +566,7 @@ toTheEndAndTimed
   restKey = "rest_until"
   restoreHandler = "restore"
   runHandler = "run"
+  settingsJob = "settings"
   stoppedKey = "stopped"
   storedHandler = "stored"
   takeHandler = "take"

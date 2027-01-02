@@ -9,8 +9,8 @@ github.com/cespare/xxhash/v2 v2.3.0/go.mod h1:VGX0DQ3Q6kWi7AoAeZDth3/j3BFtOZR5XL
 github.com/coreos/go-systemd/v22 v22.5.0/go.mod h1:Y58oyj3AT4RCenI/lSvhwexgC+NSVTIJ3seZv2GcEnc=
 github.com/court-vision/moxie/clients/go v0.0.0-20261229025747-d0f2c1b80a06 h1:3Si/v6U7nY/bcxi9CSRPKvnv3zzgs6TNXuQYmHpRiIY=
 github.com/court-vision/moxie/clients/go v0.0.0-20261229025747-d0f2c1b80a06/go.mod h1:s2Xj3v+AdTSf/p5avee9uVJqFy8V1JyByEVVNM6Dmbs=
-github.com/court-vision/typestry/go v0.0.0-20270102093750-5b0f69517643 h1:kDo1QtW4u77dFs4AJzLKNaQgrCI4Iu6vt0u03NmNA6U=
-github.com/court-vision/typestry/go v0.0.0-20270102093750-5b0f69517643/go.mod h1:AcxEgo5JK904q3CrGEbJPTJdstdiOu9YNLAwhbB12KQ=
+github.com/court-vision/typestry/go v0.0.0-20270102094851-0faa0906f116 h1:oOfznjwng9Gd0iBKwLcK/oYQV2xQKpk3LnSz8pz0C64=
+github.com/court-vision/typestry/go v0.0.0-20270102094851-0faa0906f116/go.mod h1:AcxEgo5JK904q3CrGEbJPTJdstdiOu9YNLAwhbB12KQ=
 github.com/danielgtaylor/huma/v2 v2.39.1 h1:0kwF4ltQoYZ+IU55VPy+BcGekzgF44R64daTGde1H+g=
 github.com/danielgtaylor/huma/v2 v2.39.1/go.mod h1:zcnQ38duIJ3VUHwFaBoZ6x8T+KN/mr33oyqxcj0HTug=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

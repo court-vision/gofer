@@ -1,6 +1,7 @@
 package flows
 
 import (
+	"context"
 	"slices"
 	"time"
 
@@ -8,14 +9,16 @@ import (
 	restate "github.com/restatedev/sdk-go"
 )
 
-// Account is a user, keyed by their id: the settings they save, one save at a time,
-// since the account's own reach every team of theirs.
+// Account is a user, keyed by their id: the settings they save, one save at a time and in the
+// order they came, since the account's own reach every team of theirs.
 //
-// save is one step, the backend's write, and then each object whose time the settings
-// decide is told to look again (the user's teams). The object
-// keeps nothing. A save is good until its caller stops waiting: past that nothing is
-// tried again, the answer is late, and the backend writes the settings itself. It does that for
-// any save not answered with saved or refused, so settings never depend on this service.
+// take is a command, brought to its end whatever happens (toTheEnd): its step stores the settings,
+// and then each object whose time they decide is told to look again (the user's teams). The object
+// keeps nothing. The backend stores a save itself when the answer takes more than a moment, since a desk
+// works out the next one from what is stored: the step then finds it done, and names the same teams.
+//
+// save is take as it was while the backend waited until the settings were stored. It goes once
+// nothing sends it.
 type Account struct {
 	Backend *Backend
 }
@@ -30,7 +33,24 @@ func (a Account) Definition() restate.ServiceDefinition {
 			"it look again."),
 		persistent,
 	).
+		Handler(backend.AccountTakeCommand, restate.NewObjectHandler(a.Take)).
 		Handler(backend.AccountSaveCommand, restate.NewObjectHandler(a.Save))
+}
+
+// Take stores the settings and sends on the times that follow. It answers saved, or refused with why.
+func (a Account) Take(ctx restate.ObjectContext, cmd backend.TakeSettings) (backend.SettingsAnswer, error) {
+	if err := checkCommand(ctx, a.Backend.Token, backend.AccountObject, backend.AccountTakeCommand); err != nil {
+		return backend.SettingsAnswer{}, err
+	}
+	user := restate.Key(ctx)
+	answer, err := toTheEnd(ctx, a.Backend, settingsJob, "write", func(rc context.Context) (backend.SettingsAnswer, error) {
+		return a.Backend.WriteSettings(rc, user, cmd)
+	})
+	if err != nil {
+		return answer, err
+	}
+	a.saved(ctx, cmd.Kind, answer)
+	return answer, nil
 }
 
 // Save stores the settings and sends on the times that follow. It answers saved,
@@ -55,9 +75,14 @@ func (a Account) Save(ctx restate.ObjectContext, cmd backend.SaveSettings) (back
 		ctx.Log().Error("settings weren't saved", "key", user, "kind", cmd.Kind, "error", err.Error())
 		return late, nil
 	}
-	ctx.Log().Info("settings", "key", user, "kind", cmd.Kind, "outcome", answer.Outcome, "timed", len(answer.Timed))
+	a.saved(ctx, cmd.Kind, answer)
+	return answer, nil
+}
+
+// saved has the objects whose times rest on what was saved look again.
+func (a Account) saved(ctx restate.ObjectContext, kind backend.SettingsKind, answer backend.SettingsAnswer) {
+	ctx.Log().Info("settings", "key", restate.Key(ctx), "kind", kind, "outcome", answer.Outcome, "timed", len(answer.Timed))
 	for _, due := range answer.Timed {
 		giveTime(ctx, string(due.Object), due.Key, due.DueAt)
 	}
-	return answer, nil
 }
